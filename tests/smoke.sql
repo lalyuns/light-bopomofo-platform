@@ -133,6 +133,102 @@ SELECT pg_temp.expect('不能訂閱草稿詞庫包',
   $$INSERT INTO packs (pack_id, name, owner_id) VALUES (901, '台灣地名', 901);
     INSERT INTO subscriptions VALUES (903, 901)$$, '23514');
 
+DO $$ BEGIN RAISE NOTICE '— 停權的編輯'; END $$;
+INSERT INTO releases (release_id, version, created_by) VALUES (903, '11.0', 901);
+SELECT pg_temp.expect('編輯 B 在草稿裡新增詞條、調詞頻，並建立詞庫包',
+  $$SELECT add_entry('夜市', 'ㄧㄝˋ ㄕˋ', 100, 902);
+    SELECT change_entry(901, 902, (SELECT row_version FROM lexicon_entries WHERE entry_id = 901), 'reweight', 200);
+    INSERT INTO packs (pack_id, name, owner_id) VALUES (902, '夜市小吃', 902)$$);
+UPDATE users SET status = 'suspended' WHERE user_id = 902;
+SELECT pg_temp.expect('停權的編輯不能再改自己改過的詞條',
+  $$SELECT change_entry(901, 902, (SELECT row_version FROM lexicon_entries WHERE entry_id = 901), 'reweight', 250)$$, '23514');
+SELECT pg_temp.expect('停權的編輯不能建立詞庫包',
+  $$INSERT INTO packs (name, owner_id) VALUES ('飲料', 902)$$, '23514');
+SELECT pg_temp.expect('詞庫包不能改給一般使用者',
+  $$UPDATE packs SET owner_id = 903 WHERE pack_id = 902$$, '23514');
+SELECT pg_temp.expect('建立者停權後，詞庫包仍可上架、下架',
+  $$UPDATE packs SET status = 'published' WHERE pack_id = 902;
+    UPDATE packs SET status = 'archived' WHERE pack_id = 902$$);
+SELECT pg_temp.expect('改過詞條的編輯停權後，草稿版本仍可發布',
+  $t$DO $$ BEGIN
+      PERFORM publish_release(901);
+      ASSERT (SELECT status FROM lexicon_entries e JOIN words USING (word_id) WHERE text = '夜市') = 'active';
+      ASSERT (SELECT frequency FROM lexicon_entries WHERE entry_id = 901) = 200;
+    END $$$t$);
+
+DO $$ BEGIN RAISE NOTICE '— 漢字範圍（R4）'; END $$;
+SELECT pg_temp.expect('韓文不是漢字',
+  $$INSERT INTO words (text) VALUES (U&'\D55C\AE00')$$, '23514');
+SELECT pg_temp.expect('私用區字元不是漢字',
+  $$INSERT INTO words (text) VALUES (U&'\E000')$$, '23514');
+SELECT pg_temp.expect('相容區與擴充 B 的漢字可以收',
+  $$INSERT INTO words (text) VALUES (U&'\F900'), (U&'\+020000')$$);
+SELECT pg_temp.expect('上傳時略過韓文',
+  $t$DO $$ BEGIN
+      ASSERT (upload_words('22222222-2222-2222-2222-222222222222', 'macos', '8.0',
+        jsonb_build_array(jsonb_build_object('text', U&'\D55C\AE00', 'typed', 'ㄅ', 'count', 1)))->>'accepted')::int = 0;
+    END $$$t$);
+
+DO $$ BEGIN RAISE NOTICE '— 撤回草稿變更'; END $$;
+INSERT INTO releases (release_id, version, created_by) VALUES (904, '12.0', 901);
+SELECT pg_temp.expect('不能把已發布版本的變更搬到草稿',
+  $$UPDATE release_changes c   -- 改成「調詞頻」才通得過其他檢查
+       SET release_id = 904, action = 'reweight', old_frequency = e.frequency, new_frequency = e.frequency + 1
+      FROM lexicon_entries e
+     WHERE e.entry_id = c.entry_id AND c.release_id = 901
+       AND c.entry_id = (SELECT x.entry_id FROM release_changes x JOIN lexicon_entries le USING (entry_id)
+                          WHERE x.release_id = 901 AND le.status = 'active' LIMIT 1)$$, '23514');
+SELECT pg_temp.expect('撤回直接新增的詞條',
+  $t$DO $$ DECLARE e bigint := add_entry('冰沙', 'ㄅㄧㄥ ㄕㄚ', 100, 901);
+    BEGIN
+      PERFORM withdraw_change(e, 901, 1);
+      ASSERT NOT EXISTS (SELECT 1 FROM lexicon_entries WHERE entry_id = e);
+      ASSERT used_quota(904) = 0;
+    END $$$t$);
+SELECT pg_temp.expect('撤回調詞頻與停用，詞條維持原狀',
+  $t$DO $$ DECLARE rv integer;
+    BEGIN
+      FOR i IN 1..2 LOOP
+        SELECT row_version INTO rv FROM lexicon_entries WHERE entry_id = 901;
+        PERFORM change_entry(901, 901, rv, CASE i WHEN 1 THEN 'reweight' ELSE 'remove' END, CASE i WHEN 1 THEN 300 END);
+        PERFORM withdraw_change(901, 901, rv + 1);
+      END LOOP;
+      ASSERT NOT EXISTS (SELECT 1 FROM release_changes WHERE release_id = 904);
+      ASSERT (SELECT status || ':' || frequency FROM lexicon_entries WHERE entry_id = 901) = 'active:200';
+    END $$$t$);
+SELECT pg_temp.expect('拿舊版本號撤回（樂觀鎖）',
+  $$SELECT change_entry(901, 901, (SELECT row_version FROM lexicon_entries WHERE entry_id = 901), 'reweight', 300);
+    SELECT withdraw_change(901, 901, 1)$$, 'LB003');
+SELECT pg_temp.expect('一般使用者不能撤回',
+  $$SELECT add_entry('冰沙', 'ㄅㄧㄥ ㄕㄚ', 100, 901);
+    SELECT withdraw_change((SELECT entry_id FROM release_changes WHERE release_id = 904), 903, 1)$$, '23514');
+SELECT pg_temp.expect('審核加入的詞：撤回全部讀音後回到待審',
+  $t$DO $$ DECLARE w bigint := (SELECT word_id FROM words WHERE text = '國旅券'); e bigint;
+    BEGIN
+      PERFORM approve_word(w, 901, (SELECT row_version FROM word_reviews WHERE word_id = w),
+        '[{"bopomofo":"ㄍㄨㄛˊ ㄌㄩˇ ㄑㄩㄢˋ","frequency":500},{"bopomofo":"ㄍㄨㄛˊ ㄌㄩˇ ㄐㄩㄢˋ","frequency":1}]');
+      SELECT min(entry_id) INTO e FROM lexicon_entries WHERE word_id = w;
+      PERFORM withdraw_change(e, 901, 1);
+      ASSERT (SELECT status FROM word_reviews WHERE word_id = w) = 'approved';
+      SELECT min(entry_id) INTO e FROM lexicon_entries WHERE word_id = w;
+      PERFORM withdraw_change(e, 901, 1);
+      ASSERT (SELECT status FROM word_reviews WHERE word_id = w) = 'pending';
+    END $$$t$);
+
+DO $$ BEGIN RAISE NOTICE '— 待審統計'; END $$;
+SELECT pg_temp.expect('停權帳號的裝置不算「已綁定」',
+  $t$DO $$ DECLARE w bigint := (SELECT word_id FROM words WHERE text = '國旅券');
+    BEGIN
+      INSERT INTO devices (device_id, user_id, platform, app_version) VALUES
+        ('33333333-3333-3333-3333-333333333333', 903, 'macos', '8.0'),
+        ('44444444-4444-4444-4444-444444444444', 902, 'macos', '8.0');
+      INSERT INTO submissions (device_id, word_id, typed, use_count)
+      SELECT d, w, 'ㄍㄌㄑ', 1 FROM unnest(ARRAY['33333333-3333-3333-3333-333333333333',
+                                                '44444444-4444-4444-4444-444444444444']::uuid[]) d;
+      REFRESH MATERIALIZED VIEW candidate_stats;
+      ASSERT (SELECT devices || '/' || bound_devices FROM candidate_stats WHERE word_id = w) = '3/1';
+    END $$$t$);
+
 DO $$
 DECLARE n integer := (SELECT count(*) FROM failures);
 BEGIN

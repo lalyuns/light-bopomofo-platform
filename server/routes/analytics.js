@@ -24,16 +24,18 @@ analytics.get('/analytics/overview', handle(async (req, res) => {
  * 1. 很多裝置在用、卻等很久還沒審的詞（PostgreSQL）
  * 編輯的待辦：已經有 100 台以上裝置在用，第一次出現超過 7 天還在待審。
  */
+// 裝置數與次數取事先算好的 candidate_stats，只回頭查符合門檻的詞的第一次投稿時間；
+// 直接彙總 95 萬筆投稿的寫法慢十幾倍（bench/slowest.sql）。
 analytics.get('/analytics/backlog', handle(async (req, res) => {
   res.json({ rows: await query(`
-    SELECT w.text, count(DISTINCT s.device_id) AS devices, sum(s.use_count) AS uses,
-           min(s.first_seen) AS first_seen,
-           extract(day FROM ${LATEST} - min(s.first_seen))::int AS waiting_days
-      FROM word_reviews r JOIN words w USING (word_id) JOIN submissions s USING (word_id)
-     WHERE r.status = 'pending'
-     GROUP BY w.word_id
-    HAVING count(DISTINCT s.device_id) >= 100 AND min(s.first_seen) < ${LATEST} - interval '7 days'
-     ORDER BY devices DESC
+    SELECT w.text, c.devices, c.uses, f.first_seen,
+           extract(day FROM ${LATEST} - f.first_seen)::int AS waiting_days
+      FROM candidate_stats c
+      JOIN word_reviews r USING (word_id)
+      JOIN words w USING (word_id)
+     CROSS JOIN LATERAL (SELECT min(first_seen) AS first_seen FROM submissions s WHERE s.word_id = c.word_id) f
+     WHERE r.status = 'pending' AND c.devices >= 100 AND f.first_seen < ${LATEST} - interval '7 days'
+     ORDER BY c.devices DESC
      LIMIT 20`) });
 }));
 
@@ -41,11 +43,14 @@ analytics.get('/analytics/backlog', handle(async (req, res) => {
  * 2. 使用次數與票數落差大的詞（PostgreSQL）
  * 把待審詞的使用次數、淨票各自排名成 0–1 的百分位，相減：
  * 正值＝很多人在用卻沒人投票（可能大家不知道有投票功能），負值＝票很多卻少人用（可能被灌票）。
+ * 票數只算 active 帳號（R2）；編輯在「管理」停權洗票帳號後，這裡的結果會跟著變。
  */
 analytics.get('/analytics/gap', handle(async (req, res) => {
   const rows = await query(`
     WITH s AS (SELECT word_id, sum(use_count) AS uses FROM submissions GROUP BY word_id),
-         v AS (SELECT word_id, sum(value) AS net_votes, count(*) AS votes FROM votes GROUP BY word_id),
+         -- 停權、已刪除帳號的票不算（R2），與待審列表的排序一致
+         v AS (SELECT v.word_id, sum(v.value) AS net_votes, count(*) AS votes
+                 FROM votes v JOIN users u USING (user_id) WHERE u.status = 'active' GROUP BY v.word_id),
          x AS (
            SELECT w.text, s.uses, coalesce(v.net_votes, 0) AS net_votes, coalesce(v.votes, 0) AS votes,
                   percent_rank() OVER (ORDER BY s.uses) - percent_rank() OVER (ORDER BY coalesce(v.net_votes, 0)) AS gap
@@ -58,8 +63,8 @@ analytics.get('/analytics/gap', handle(async (req, res) => {
 }));
 
 /**
- * 3. 各來源被回報的比例（PostgreSQL）
- * 哪個來源的詞條品質最差：每千筆詞條收到幾筆回報、回報成立的比例。
+ * 3. 各來源被回報的比例與類型（PostgreSQL）
+ * 哪個來源的詞條品質最差、差在哪裡：每千筆詞條收到幾筆回報、三種回報類型各幾筆、回報成立的比例。
  */
 analytics.get('/analytics/sources', handle(async (req, res) => {
   res.json({ rows: await query(`
@@ -67,6 +72,9 @@ analytics.get('/analytics/sources', handle(async (req, res) => {
            count(DISTINCT e.entry_id) AS entries,
            count(r.report_id) AS reports,
            round(1000.0 * count(r.report_id) / count(DISTINCT e.entry_id), 2) AS per_thousand,
+           count(r.report_id) FILTER (WHERE r.kind = 'wrong_reading') AS wrong_reading,
+           count(r.report_id) FILTER (WHERE r.kind = 'not_word') AS not_word,
+           count(r.report_id) FILTER (WHERE r.kind = 'offensive') AS offensive,
            count(r.report_id) FILTER (WHERE r.status = 'resolved') AS resolved,
            round(100.0 * count(r.report_id) FILTER (WHERE r.status = 'resolved')
                  / nullif(count(r.report_id) FILTER (WHERE r.status <> 'open'), 0), 1) AS resolved_pct
@@ -121,7 +129,11 @@ analytics.get('/analytics/review-time', handle(async (req, res) => {
  * 單字的同音字本來就多，只看兩個字以上的詞。
  */
 analytics.get('/analytics/late-picks', handle(async (req, res) => {
-  const stats = await (await mongo()).collection('selection_events').aggregate([
+  const events = (await mongo()).collection('selection_events');
+  // 覆蓋索引：彙總只需要 entry_id 與 rank，只讀索引、不讀 200 萬筆文件（bench/slowest.js，快約 3.6 倍）。
+  // 索引已經存在時 createIndex 不做事；舊的資料庫第一次打開這項分析時建立。
+  await events.createIndex({ entry_id: 1, rank: 1 }, { name: 'entry_rank' });
+  const stats = await events.aggregate([
     { $match: { entry_id: { $ne: null } } },
     { $group: { _id: '$entry_id', picks: { $sum: 1 }, late: { $sum: { $cond: [{ $gt: ['$rank', 5] }, 1, 0] } },
                 avg_rank: { $avg: '$rank' } } },
@@ -129,7 +141,7 @@ analytics.get('/analytics/late-picks', handle(async (req, res) => {
     { $set: { late_ratio: { $divide: ['$late', '$picks'] } } },
     { $sort: { late_ratio: -1, picks: -1 } },
     { $limit: 2000 },
-  ], { allowDiskUse: true }).toArray();
+  ], { allowDiskUse: true, hint: 'entry_rank' }).toArray();
   const entries = await query(
     `SELECT e.entry_id, w.text, e.bopomofo, e.frequency, e.status, e.row_version
        FROM lexicon_entries e JOIN words w USING (word_id)

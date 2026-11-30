@@ -26,6 +26,17 @@ export async function currentUser(req) {
   return user ?? null;
 }
 
+/**
+ * 鎖住所有在職編輯（依 user_id 順序上鎖，避免死結），回傳他們的代號。
+ * 停權、刪除帳號在交易裡先呼叫它，系統才不會因為同時操作而一位編輯都不剩。
+ * 後到的交易等前一個提交後，讀到的是更新過的名單。
+ */
+export async function lockActiveEditors(db) {
+  const { rows } = await db.query(
+    `SELECT user_id FROM users WHERE role = 'editor' AND status = 'active' ORDER BY user_id FOR NO KEY UPDATE`);
+  return rows.map((r) => r.user_id);
+}
+
 export function requireUser(req, res, next) {
   currentUser(req).then((user) => {
     if (!user) return next(new HttpError(401, '請先登入'));

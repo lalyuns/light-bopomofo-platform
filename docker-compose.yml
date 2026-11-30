@@ -29,11 +29,13 @@ services:
       - ./docker/mongo-init.sh:/docker-entrypoint-initdb.d/init.sh:ro
       - ./backup:/backup:ro
       - mongodata:/data/db
+    # 初始化期間的暫時伺服器只聽 127.0.0.1，所以用容器自己的主機名稱檢查，就能等到還原完、正式啟動
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      test: ["CMD-SHELL", "mongosh --quiet --host \"$$(hostname)\" --eval \"db.adminCommand('ping')\""]
       interval: 2s
       timeout: 5s
       retries: 30
+      start_period: 10m
 
   web:
     build: { context: ., dockerfile: server/Dockerfile }

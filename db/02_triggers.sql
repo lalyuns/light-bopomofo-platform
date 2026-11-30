@@ -128,7 +128,12 @@ BEGIN
     END IF;
   END IF;
 
-  PERFORM assert_editor(NEW.updated_by, '修改詞條的人');
+  -- 只在記下新的修改者時檢查。publish_release 套用變更時不換修改者；
+  -- 如果每次更新都檢查，改過詞條的編輯後來被停權或刪除帳號，整個草稿版本就發布不了。
+  -- 同一位編輯再改一次由 change_entry 檢查。
+  IF TG_OP = 'INSERT' OR NEW.updated_by IS DISTINCT FROM OLD.updated_by THEN
+    PERFORM assert_editor(NEW.updated_by, '修改詞條的人');
+  END IF;
   RETURN NEW;
 END $$;
 
@@ -185,6 +190,10 @@ DECLARE
   e lexicon_entries%ROWTYPE;
   used integer;
 BEGIN
+  -- 一筆變更不能改掛到別的版本或詞條：否則可以把已發布版本的變更搬走（下面只檢查改完後的版本）
+  IF TG_OP = 'UPDATE' AND (NEW.release_id <> OLD.release_id OR NEW.entry_id <> OLD.entry_id) THEN
+    RAISE EXCEPTION '變更清單不能改版本或詞條；請刪除後重新寫入' USING ERRCODE = 'check_violation';
+  END IF;
   SELECT * INTO r FROM releases
    WHERE release_id = CASE WHEN TG_OP = 'DELETE' THEN OLD.release_id ELSE NEW.release_id END
      FOR UPDATE;
@@ -277,7 +286,10 @@ BEGIN
     RETURN OLD;
   END IF;
 
-  PERFORM assert_editor(NEW.owner_id, '詞庫包的建立者');
+  -- 只在建立或換建立者時檢查：建立者離職後，其他編輯仍要能上架、下架
+  IF TG_OP = 'INSERT' OR NEW.owner_id <> OLD.owner_id THEN
+    PERFORM assert_editor(NEW.owner_id, '詞庫包的建立者');
+  END IF;
   IF TG_OP = 'INSERT' AND NEW.status <> 'draft' THEN
     RAISE EXCEPTION '新詞庫包必須是草稿' USING ERRCODE = 'check_violation';
   END IF;

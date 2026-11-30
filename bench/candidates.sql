@@ -10,10 +10,11 @@ CREATE TEMP TABLE versions (name text, ms numeric, note text);
 --    一個詞有 2,000 筆投稿、800 張票，JOIN 之後變成 160 萬列：又慢，sum(use_count) 也被票數乘開而算錯
 INSERT INTO versions SELECT 'A. 全部 JOIN 再 GROUP BY', pg_temp.ms($q$
   SELECT w.word_id, w.text, count(DISTINCT s.device_id) AS devices,
-         count(DISTINCT s.device_id) FILTER (WHERE d.user_id IS NOT NULL) AS bound_devices,
+         count(DISTINCT s.device_id) FILTER (WHERE du.status = 'active') AS bound_devices,
          sum(s.use_count) AS uses, coalesce(sum(v.value), 0) AS net_votes
     FROM word_reviews r JOIN words w USING (word_id)
     JOIN submissions s USING (word_id) JOIN devices d USING (device_id)
+    LEFT JOIN users du ON du.user_id = d.user_id
     LEFT JOIN votes v ON v.word_id = r.word_id
    WHERE r.status = 'pending'
    GROUP BY w.word_id ORDER BY bound_devices DESC, devices DESC LIMIT 50 $q$, 1), '慢，而且使用次數算錯';
@@ -22,9 +23,10 @@ INSERT INTO versions SELECT 'A. 全部 JOIN 再 GROUP BY', pg_temp.ms($q$
 INSERT INTO versions SELECT 'B. 各自彙總再 JOIN', pg_temp.ms($q$
   WITH s AS (
     SELECT s.word_id, count(DISTINCT s.device_id) AS devices,
-           count(DISTINCT s.device_id) FILTER (WHERE d.user_id IS NOT NULL) AS bound_devices,
+           count(DISTINCT s.device_id) FILTER (WHERE du.status = 'active') AS bound_devices,
            sum(s.use_count) AS uses, max(s.last_seen) AS last_seen
-      FROM submissions s JOIN devices d USING (device_id) GROUP BY s.word_id),
+      FROM submissions s JOIN devices d USING (device_id)
+      LEFT JOIN users du ON du.user_id = d.user_id GROUP BY s.word_id),
   v AS (
     SELECT v.word_id, sum(v.value) AS net_votes, count(*) AS votes
       FROM votes v JOIN users u USING (user_id) WHERE u.status = 'active' GROUP BY v.word_id)

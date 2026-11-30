@@ -21,6 +21,12 @@ SELECT pg_temp.compare('詞的一部分 %旅行社%', 'words_text_trgm', $q$
 SELECT pg_temp.compare('詞的一部分 %旅%（單字）', 'words_text_trgm', $q$
   SELECT w.word_id FROM words w WHERE w.text LIKE '%旅%' $q$);
 
+-- ① 詞條詳情：常接在「後面」的詞（用主鍵 (前詞, 後詞) 的索引）
+SELECT pg_temp.compare('後面常接的詞（200 萬詞組）', 'word_pairs_pkey', $q$
+  SELECT p.next_word_id FROM word_pairs p
+   WHERE p.word_id = (SELECT word_id FROM words WHERE text = '你好') ORDER BY p.pmi DESC LIMIT 10 $q$,
+  'ALTER TABLE word_pairs DROP CONSTRAINT word_pairs_pkey');
+
 -- ① 詞條詳情：常出現在「前面」的詞（主鍵是 (前詞, 後詞)，反過來查要另一個索引）
 SELECT pg_temp.compare('前面常接的詞（200 萬詞組）', 'word_pairs_next', $q$
   SELECT p.word_id FROM word_pairs p

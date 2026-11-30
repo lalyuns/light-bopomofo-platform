@@ -17,5 +17,8 @@ psql -f /tmp/bench/indexes.sql | tee bench/results/indexes.txt
 echo "== 待審列表三種寫法（A 要跑 10 秒左右）"
 psql -f /tmp/bench/candidates.sql | tee bench/results/candidates.txt
 
+echo "== 最慢的指令"
+bash bench/slowest.sh
+
 echo "== 併行"
 docker compose exec -T web node --input-type=module < bench/concurrency.mjs | tee bench/results/concurrency.txt

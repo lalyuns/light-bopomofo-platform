@@ -47,7 +47,7 @@ RETURNS TABLE (text text, typed text, count integer)
 LANGUAGE sql IMMUTABLE AS $$
   SELECT w.text, w.typed, LEAST(max(w.count), 1000000)
     FROM jsonb_to_recordset(p_words) AS w(text text, typed text, count integer)
-   WHERE w.text ~ '^[㐀-䶿一-鿿豈-﫿𠀀-𲎯]{1,20}$'
+   WHERE w.text ~ '^[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\U00020000-\U000323AF]{1,20}$'
      AND w.typed ~ '^[ㄅ-ㄩˉˊˇˋ˙]{1,60}$'
      AND w.count >= 1
    GROUP BY w.text, w.typed
@@ -185,6 +185,47 @@ BEGIN
 END $$;
 
 
+-- 撤回草稿版本裡的一筆變更（任何種類），以詞條為單位：
+--   add               刪掉 staged 詞條。審核加入的詞如果一個詞條都不剩，審核紀錄回到待審
+--   remove、reweight  只刪掉變更，詞條維持上線中
+-- 處理回報時寫進的變更也可以撤回；回報維持已處理（R17：處理完不能再改）。
+-- 樂觀鎖：比對詞條的 row_version。
+CREATE FUNCTION withdraw_change(
+  p_entry_id bigint, p_editor bigint, p_row_version integer, p_at timestamptz DEFAULT now()
+) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  r releases := lock_draft();
+  c release_changes;
+  e lexicon_entries;
+  reopened boolean := false;
+BEGIN
+  PERFORM assert_editor(p_editor, '撤回變更的人');
+  SELECT * INTO c FROM release_changes WHERE release_id = r.release_id AND entry_id = p_entry_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '這筆變更已經不在草稿版本裡，請重新整理' USING ERRCODE = 'LB003';
+  END IF;
+  SELECT * INTO e FROM lexicon_entries WHERE entry_id = p_entry_id AND row_version = p_row_version FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '這個詞條剛剛已被其他編輯修改，請重新整理' USING ERRCODE = 'LB003';
+  END IF;
+
+  DELETE FROM release_changes WHERE release_id = r.release_id AND entry_id = p_entry_id;
+  IF c.action = 'add' THEN
+    DELETE FROM lexicon_entries WHERE entry_id = p_entry_id;
+    UPDATE word_reviews SET status = 'pending', reviewer_id = NULL, decided_at = NULL
+     WHERE word_id = e.word_id AND status = 'approved'
+       AND NOT EXISTS (SELECT 1 FROM lexicon_entries WHERE word_id = e.word_id);
+    reopened := FOUND;
+  ELSE
+    -- 記下撤回的人；row_version 跟著加 1，別人的舊畫面就會失敗
+    UPDATE lexicon_entries SET updated_by = p_editor, updated_at = p_at WHERE entry_id = p_entry_id;
+  END IF;
+
+  RETURN jsonb_build_object('version', r.version, 'action', c.action, 'word_id', e.word_id, 'reopened', reopened);
+END $$;
+
+
 -- ==================== 5. 維護詞庫：停用、調詞頻 ====================
 -- 記在草稿版本的變更清單，發布時才真的套用。
 -- 同一版對同一詞條只有一筆變更（R14）：再改一次就合併，例如 500→800 又改成 600，只留 500→600；
@@ -202,6 +243,8 @@ BEGIN
   IF p_action NOT IN ('remove', 'reweight') OR (p_action = 'reweight') <> (p_new_frequency IS NOT NULL) THEN
     RAISE EXCEPTION '停用不帶詞頻；調詞頻要帶新詞頻' USING ERRCODE = 'LB004';
   END IF;
+  -- trigger 只在修改者換人時檢查，上次也是自己改的話要在這裡擋
+  PERFORM assert_editor(p_editor, '修改詞條的人');
 
   UPDATE lexicon_entries SET updated_by = p_editor, updated_at = p_at
    WHERE entry_id = p_entry_id AND status = 'active' AND row_version = p_row_version

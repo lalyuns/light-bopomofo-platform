@@ -14,10 +14,10 @@ const ORDER = {
 };
 
 /**
- * 待審列表：系統裡最慢的查詢。bench/candidates.sql 比較了三種寫法：
- *   A. 全部 JOIN 再 GROUP BY：約 9 秒，而且使用次數會被票數乘開，算錯
- *   B. 投稿與票數各自彙總再 JOIN：約 0.9 秒
- *   C. 投稿統計事先算好（materialized view candidate_stats，04_views.sql），其他即時查：約 8 毫秒 ← 採用
+ * 待審列表：系統裡最慢的查詢。bench/candidates.sql 比較了三種寫法（時間見 bench/results/candidates.txt）：
+ *   A. 全部 JOIN 再 GROUP BY：最慢，而且使用次數會被票數乘開，算錯
+ *   B. 投稿與票數各自彙總再 JOIN：正確，但每次重算全部投稿
+ *   C. 投稿統計事先算好（materialized view candidate_stats，04_views.sql），其他即時查：快上百倍 ← 採用
  *  - 已綁定帳號與匿名的裝置分開計數，排序以綁定的為主（匿名 UUID 可以亂造）
  *  - 審核狀態即時 JOIN word_reviews，審過的詞馬上從列表消失（R6）
  *  - 票數即時算，停權與刪除帳號的票不算（R2）；只算這一頁的詞，依票數排序時才全部算
