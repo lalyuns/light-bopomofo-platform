@@ -1,18 +1,21 @@
 -- 待審列表的統計：materialized view（事先算好存起來的查詢結果）
 --
--- 待審列表要合併 95 萬筆投稿，每次即時算要將近 1 秒（bench/candidates.sql）。
+-- 待審列表要合併 95 萬筆投稿，每次即時算要一到數秒（bench/results/candidates.txt）。
 -- 投稿數字晚一點更新沒關係，所以先算好存在這裡，網頁伺服器每 10 分鐘 REFRESH 一次。
 -- 會即時變動、而且一定要正確的部分不放進來，查詢時另外 JOIN：
 --   - 審核狀態（word_reviews）：審完的詞要馬上從列表消失（R6）
 --   - 票數（votes）：使用者投完票要馬上看到
 -- 這是刻意的冗餘：以「最多晚 10 分鐘」換取查詢速度。
+-- 「已綁定」只算綁在正常帳號上的裝置：停權（R2）與已刪除帳號的裝置不影響以綁定裝置數為主的排序。
 CREATE MATERIALIZED VIEW candidate_stats AS
 SELECT s.word_id,
        count(DISTINCT s.device_id) AS devices,
-       count(DISTINCT s.device_id) FILTER (WHERE d.user_id IS NOT NULL) AS bound_devices,
+       count(DISTINCT s.device_id) FILTER (WHERE u.status = 'active') AS bound_devices,
        sum(s.use_count) AS uses,
        max(s.last_seen) AS last_seen
-  FROM submissions s JOIN devices d USING (device_id)
+  FROM submissions s
+  JOIN devices d USING (device_id)
+  LEFT JOIN users u ON u.user_id = d.user_id
  GROUP BY s.word_id;
 
 -- REFRESH ... CONCURRENTLY 需要唯一索引：重新計算時不擋住正在讀的人

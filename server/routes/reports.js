@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { query } from '../db.js';
 import { requireEditor } from '../auth.js';
 import { handle } from '../errors.js';
+import { parseFrequency, tidyReading } from '../format.js';
 
 export const reports = Router();
 
@@ -26,7 +27,8 @@ reports.get('/reports', requireEditor, handle(async (req, res) => {
 reports.post('/reports/:id/resolve', requireEditor, handle(async (req, res) => {
   const { resolution, entry_row_version: rv, new_frequency: freq, new_bopomofo: bopomofo } = req.body;
   await query('SELECT resolve_report($1, $2, $3, $4, $5, $6)', [
-    req.params.id, req.user.user_id, resolution, rv ?? null, freq ?? null,
-    bopomofo ? String(bopomofo).trim().replace(/\s+/g, ' ') : null]);
+    req.params.id, req.user.user_id, resolution, rv ?? null,
+    resolution === 'reweight' ? parseFrequency(freq) : null,
+    bopomofo ? tidyReading(bopomofo) : null]);
   res.json({ ok: true });
 }));

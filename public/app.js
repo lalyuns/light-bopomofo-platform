@@ -50,6 +50,25 @@ async function attempt(fn, success) {
   }
 }
 
+/** 可篩選、每次展開 100 筆的長清單。回傳 [篩選列, 清單]；items 是空的時候不顯示篩選列 */
+function filterList(items, { placeholder, matches, row, empty }) {
+  const input = h('input', { class: 'grow', placeholder });
+  const box = h('div', { class: 'stack' });
+  let limit = 100;
+  const draw = () => {
+    const found = items.filter((item) => matches(item, input.value.trim()));
+    if (found.length === 0) {
+      return box.replaceChildren(h('div', { class: 'empty' }, items.length === 0 ? empty : '沒有符合的項目'));
+    }
+    box.replaceChildren(h('table', {}, found.slice(0, limit).map(row)),
+      ...(found.length > limit ? [h('button', { onclick: () => { limit += 100; draw(); } },
+        `顯示更多（還有 ${fmt(found.length - limit)} 個）`)] : []));
+  };
+  input.addEventListener('input', () => { limit = 100; draw(); });
+  draw();
+  return [items.length > 0 && h('div', { class: 'row' }, input), box];
+}
+
 const fmt = (n) => Number(n ?? 0).toLocaleString('zh-TW');
 const date = (t) => (t ? new Date(t).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short' }) : '');
 const STATUS = { pending: '待審', approved: '加入', rejected: '不收', blocked: '封鎖', staged: '草稿中', active: '上線', retired: '停用' };
@@ -209,7 +228,7 @@ function searchView(root) {
     }
     async function change(action) {
       const ok = await attempt(() => api(`/lexicon/${id}/change`, {
-        method: 'POST', body: { action, new_frequency: action === 'reweight' ? Number(freq.value) : null, row_version: entry.row_version },
+        method: 'POST', body: { action, new_frequency: action === 'reweight' ? freq.value : null, row_version: entry.row_version },
       }), action === 'remove' ? '已排入草稿版本：停用' : '已排入草稿版本：調詞頻');
       if (ok) showEntry(id);
     }
@@ -256,15 +275,16 @@ function voteButtons(r) {
   return box;
 }
 
+const SORTS = { devices: '最多裝置', votes: '最多票', uses: '最常用', recent: '最近' };
+
 function candidatesView(root) {
-  const sorts = { devices: '最多裝置', votes: '最多票', uses: '最常用', recent: '最近' };
   let sort = 'devices';
   let rows = [];
   const tabs = h('div', { class: 'tabs' });
   const list = h('div');
   const more = h('button', { onclick: () => load(true) }, '載入更多');
 
-  const drawTabs = () => tabs.replaceChildren(...Object.entries(sorts).map(([k, v]) =>
+  const drawTabs = () => tabs.replaceChildren(...Object.entries(SORTS).map(([k, v]) =>
     h('button', { class: k === sort ? 'on' : '', onclick: () => { sort = k; drawTabs(); load(); } }, v)));
 
   async function load(append = false) {
@@ -299,20 +319,91 @@ async function quotaBar() {
 
 async function reviewView(root) {
   const quota = await quotaBar();
+  const STATES = { pending: '待審', rejected: '已不收', blocked: '已封鎖' };
+  let state = 'pending';
+  let sort = 'devices';
   let rows = [];
   let picked = null;
+  const stateTabs = h('div', { class: 'tabs' });
+  const sortTabs = h('div', { class: 'tabs' });
+  const find = h('input', { class: 'grow', placeholder: '在這些詞裡找，例：券' });
   const list = h('div');
-  const side = h('div', { class: 'side' }, h('div', { class: 'panel empty' }, '從左邊選一個詞開始審核'));
+  const more = h('button', { onclick: () => load(true) }, '載入更多');
+  const side = h('div', { class: 'side' });
+  const idle = () => side.replaceChildren(h('div', { class: 'panel empty' }, '從左邊選一個詞開始審核'));
 
-  async function load() {
-    ({ candidates: rows } = await api('/candidates?sort=devices&limit=30'));
-    list.replaceChildren(candidateTable(rows, { onPick: pick, selected: picked }));
+  const drawTabs = () => {
+    stateTabs.replaceChildren(...Object.entries(STATES).map(([k, v]) =>
+      h('button', { class: k === state ? 'on' : '', onclick: () => { state = k; picked = null; idle(); drawTabs(); load(); } }, v)));
+    sortTabs.replaceChildren(...Object.entries(SORTS).map(([k, v]) =>
+      h('button', { class: k === sort ? 'on' : '', onclick: () => { sort = k; drawTabs(); load(); } }, v)));
+    sortTabs.hidden = state !== 'pending';
+    find.hidden = state === 'pending';
+  };
+
+  function drawList() {
+    if (rows.length === 0) return list.replaceChildren(h('div', { class: 'empty' }, `沒有${STATES[state]}的詞`));
+    list.replaceChildren(state === 'pending'
+      ? candidateTable(rows, { onPick: pick, selected: picked })
+      : h('table', {},
+        h('tr', {}, h('th', {}, '詞'), h('th', {}, '決定時間'), h('th', {}, '決定者')),
+        rows.map((r) => h('tr', { class: `click ${picked === r.word_id ? 'sel' : ''}`, onclick: () => pick(r) },
+          h('td', {}, h('strong', {}, r.text)), h('td', { class: 'muted' }, date(r.decided_at)),
+          h('td', { class: 'muted' }, r.reviewer ?? '已刪除的帳號')))));
+  }
+
+  // 快速切換分頁時，只顯示最後一次要求的結果
+  let request = 0;
+  async function load(append = false) {
+    const mine = ++request;
+    const size = state === 'pending' ? 30 : 50;
+    const offset = append ? rows.length : 0;
+    const data = state === 'pending'
+      ? (await api(`/candidates?sort=${sort}&limit=${size}&offset=${offset}`)).candidates
+      : (await api(`/review/decided?status=${state}&q=${encodeURIComponent(find.value.trim())}&offset=${offset}`)).words;
+    if (mine !== request) return;
+    rows = append ? rows.concat(data) : data;
+    more.hidden = data.length < size;
+    drawList();
+  }
+  let timer;
+  find.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 250); });
+
+  function done() {
+    picked = null;
+    idle();
+    load();
+    quota.refresh();
   }
 
   async function pick(row) {
     picked = row.word_id;
-    list.replaceChildren(candidateTable(rows, { onPick: pick, selected: picked }));
+    drawList();
     const d = await api(`/review/${row.word_id}`);
+    if (picked !== row.word_id) return;
+    const decide = async (status, message) => {
+      if (await attempt(() => api(`/review/${row.word_id}/decide`, { method: 'POST', body: { row_version: d.word.row_version, status } }),
+        message) !== undefined) done();
+    };
+    const head = h('div', { class: 'row' }, h('span', { class: 'big grow' }, d.word.text),
+      h('span', { class: 'chip', title: '樂觀鎖用的版本號' }, `row_version ${d.word.row_version}`));
+    const typed = h('div', {}, h('h2', {}, '使用者怎麼打'), h('table', {}, d.typed.map((t) =>
+      h('tr', {}, h('td', { class: 'bopomofo' }, t.typed), h('td', { class: 'num muted' }, `${fmt(t.devices)} 台`)))));
+    const past = d.history.length > 0 && h('div', {}, h('h2', {}, '審核歷程（MongoDB）'), d.history.map((x) =>
+      h('div', { class: 'muted' }, `${date(x.ts)}　${STATUS[x.from]} → ${STATUS[x.to]}`)));
+
+    // 頁面上的清單可能比資料庫舊：詳情顯示已經被決定時，只提供它能做的動作
+    if (d.word.status !== 'pending') {
+      return side.replaceChildren(h('div', { class: 'panel stack' }, head,
+        h('div', { class: 'row' }, h('span', { class: 'chip warn' }, STATUS[d.word.status]),
+          h('span', { class: 'muted' }, `${d.word.reviewer ?? '已刪除的帳號'}・${date(d.word.decided_at)}`)),
+        typed, past,
+        d.word.status === 'approved'
+          ? h('p', { class: 'muted' }, '這個詞已經加入。發布前可以到「版本」撤回。')
+          : h('div', { class: 'row end' }, h('button', { class: 'primary',
+            onclick: () => decide('pending', `「${d.word.text}」回到待審`) }, d.word.status === 'blocked' ? '解除封鎖，重新審核' : '重新審核'))));
+    }
+
     const readings = h('div', { class: 'stack' });
     const addReading = (bopomofo = '') => {
       const line = h('div', { class: 'reading' },
@@ -322,47 +413,37 @@ async function reviewView(root) {
       readings.append(line);
     };
     addReading(d.suggestions[0] ?? '');
-    const decide = async (status) => {
-      if (await attempt(() => api(`/review/${row.word_id}/decide`, { method: 'POST', body: { row_version: d.word.row_version, status } }),
-        `已${STATUS[status]}「${d.word.text}」`) !== undefined) done();
-    };
     const approve = async () => {
       const chosen = [...readings.querySelectorAll('.reading')].map((l) => {
         const [b, f] = l.querySelectorAll('input');
-        return { bopomofo: b.value, frequency: Number(f.value) };
+        return { bopomofo: b.value, frequency: f.value };
       }).filter((r) => r.bopomofo.trim());
       const res = await attempt(() => api(`/review/${row.word_id}/approve`, { method: 'POST', body: { row_version: d.word.row_version, readings: chosen } }));
       if (res) { toast(`已把「${d.word.text}」加入 ${res.version}`); done(); }
     };
-    function done() {
-      picked = null;
-      side.replaceChildren(h('div', { class: 'panel empty' }, '從左邊選一個詞開始審核'));
-      load();
-      quota.refresh();
-    }
-    side.replaceChildren(h('div', { class: 'panel stack' },
-      h('div', { class: 'row' }, h('span', { class: 'big grow' }, d.word.text), h('span', { class: 'chip', title: '樂觀鎖用的版本號' }, `row_version ${d.word.row_version}`)),
-      h('div', {}, h('h2', {}, '使用者怎麼打'), h('table', {}, d.typed.map((t) =>
-        h('tr', {}, h('td', { class: 'bopomofo' }, t.typed), h('td', { class: 'num muted' }, `${fmt(t.devices)} 台`))))),
+    side.replaceChildren(h('div', { class: 'panel stack' }, head, typed,
       h('div', {}, h('h2', {}, '讀音與詞頻'),
         d.suggestions.length > 0 && h('div', { class: 'suggest', style: 'margin-bottom:10px' },
-          h('span', { class: 'muted' }, '建議：'), d.suggestions.map((s) => h('button', { onclick: () => addReading(s) }, s))),
+          h('span', { class: 'muted' }, '建議：'), d.suggestions.map((x) => h('button', { onclick: () => addReading(x) }, x))),
         readings,
         h('button', { class: 'ghost small', onclick: () => addReading() }, '＋ 再加一個讀音')),
-      d.history.length > 0 && h('div', {}, h('h2', {}, '審核歷程（MongoDB）'), d.history.map((x) =>
-        h('div', { class: 'muted' }, `${date(x.ts)}　${STATUS[x.from]} → ${STATUS[x.to]}`))),
+      past,
       h('div', { class: 'row end' },
-        h('button', { class: 'danger', onclick: () => decide('blocked') }, '封鎖'),
-        h('button', { class: 'warn', onclick: () => decide('rejected') }, '不收'),
+        h('button', { class: 'danger', onclick: () => decide('blocked', `已封鎖「${d.word.text}」`) }, '封鎖'),
+        h('button', { class: 'warn', onclick: () => decide('rejected', `已不收「${d.word.text}」`) }, '不收'),
         h('button', { class: 'primary', onclick: approve }, '加入草稿版本'))));
   }
 
-  root.append(h('h1', {}, '審核台'), h('p', { class: 'sub' }, '依綁定帳號的裝置數排序。加入的詞放進草稿版本，發布後使用者才打得到。'),
-    h('div', { class: 'stack' }, quota.box, h('div', { class: 'split' }, h('div', { class: 'panel' }, list), side)));
+  drawTabs();
+  idle();
+  root.append(h('h1', {}, '審核台'), h('p', { class: 'sub' }, '加入的詞放進草稿版本，發布後使用者才打得到。不收與封鎖的詞可以重新審核。'),
+    h('div', { class: 'stack' }, quota.box, h('div', { class: 'split' },
+      h('div', { class: 'panel stack' }, h('div', { class: 'row' }, stateTabs, sortTabs, find), list,
+        h('div', { class: 'row end' }, more)), side)));
   await load();
   // 每 5 秒更新名額，另一位編輯加了詞這裡也看得到
-  const timer = setInterval(quota.refresh, 5000);
-  return () => clearInterval(timer);
+  const refresh = setInterval(quota.refresh, 5000);
+  return () => clearInterval(refresh);
 }
 
 // ==================== ⑤ 版本 ====================
@@ -388,12 +469,13 @@ async function releasesView(root) {
           h('td', {}, c.text), h('td', { class: 'bopomofo muted' }, c.bopomofo),
           h('td', { class: 'num' }, c.action === 'add' ? fmt(c.new_frequency) : c.action === 'remove' ? fmt(c.old_frequency) : `${fmt(c.old_frequency)} → ${fmt(c.new_frequency)}`),
           h('td', { class: 'muted' }, c.editor ?? ''),
-          isDraft && h('td', {}, c.action === 'add' && c.review_status === 'approved' &&
-            h('button', { class: 'small', onclick: () => withdraw(c) }, '撤回')))))));
+          isDraft && h('td', {}, h('button', { class: 'small', onclick: () => withdraw(c) }, '撤回')))))));
   }
   async function withdraw(c) {
-    if (await attempt(() => api(`/review/${c.word_id}/withdraw`, { method: 'POST', body: { row_version: c.review_row_version } }),
-      `已撤回「${c.text}」，回到待審`) !== undefined) show(draft.version);
+    const res = await attempt(() => api(`/releases/draft/changes/${c.entry_id}/withdraw`,
+      { method: 'POST', body: { row_version: c.entry_row_version } }));
+    // 版本列表的筆數也會變，整頁重畫
+    if (res) { toast(`已撤回「${c.text}」的${ACTION[res.action]}${res.reopened ? '，回到待審' : ''}`); route(); }
   }
   async function publish() {
     if (!confirm(`確定發布 ${draft.version}？發布後就不能再修改。`)) return;
@@ -406,10 +488,13 @@ async function releasesView(root) {
   }
   async function create() {
     const version = prompt('新版本號', nextVersion);
-    if (version && await attempt(() => api('/releases', { method: 'POST', body: { version } }), `已建立 ${version}`)) route();
+    if (!version) return;
+    const quota = prompt('新詞名額', '200');
+    if (quota === null) return;
+    if (await attempt(() => api('/releases', { method: 'POST', body: { version, max_new_words: quota } }), `已建立 ${version}`)) route();
   }
 
-  root.append(h('h1', {}, '版本'), h('p', { class: 'sub' }, '每個版本最多 200 個新詞。草稿版本發布前可以撤回；發布後就不能再改。'),
+  root.append(h('h1', {}, '版本'), h('p', { class: 'sub' }, '每個版本有新詞名額（預設 200）。草稿版本裡的變更發布前可以撤回；發布後就不能再改。'),
     h('div', { class: 'split' }, detail, h('div', { class: 'side panel' },
       h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'margin:0' }, '所有版本'),
         !draft && h('button', { class: 'small primary', onclick: create }, '建立下一版')),
@@ -473,12 +558,17 @@ function meView(root) {
         if (await attempt(() => api('/me/personal-words', { method: 'POST', body: { text: text.value, bopomofo: reading.value } }), '已加入')) words();
       } }, '加入')),
       h('div', { class: 'muted' }, `共 ${fmt(rows.length)} 個`),
-      h('table', {}, rows.slice(0, 200).map((w) => h('tr', {},
-        h('td', {}, w.text), h('td', { class: 'bopomofo muted' }, w.bopomofo),
-        h('td', {}, w.in_lexicon && h('span', { class: 'chip' }, '詞庫已有')),
-        h('td', { class: 'num' }, h('button', { class: 'small', onclick: async () => {
-          if (await attempt(() => api(`/me/personal-words/${w.word_id}?bopomofo=${encodeURIComponent(w.bopomofo)}`, { method: 'DELETE' }), '已刪除')) words();
-        } }, '刪除'))))));
+      ...filterList(rows, {
+        placeholder: '在個人詞裡找詞或讀音',
+        empty: '還沒有個人詞',
+        matches: (w, key) => w.text.includes(key) || w.bopomofo.includes(key),
+        row: (w) => h('tr', {},
+          h('td', {}, w.text), h('td', { class: 'bopomofo muted' }, w.bopomofo),
+          h('td', {}, w.in_lexicon && h('span', { class: 'chip' }, '詞庫已有')),
+          h('td', { class: 'num' }, h('button', { class: 'small', onclick: async () => {
+            if (await attempt(() => api(`/me/personal-words/${w.word_id}?bopomofo=${encodeURIComponent(w.bopomofo)}`, { method: 'DELETE' }), '已刪除')) words();
+          } }, '刪除'))),
+      }).filter(Boolean));
   }
 
   async function packs() {
@@ -579,7 +669,7 @@ function reportsView(root) {
       h('div', { class: 'muted' }, `${r.reporter ?? '已刪除的帳號'}・${date(r.created_at)}`),
       r.note && h('div', {}, `「${r.note}」`),
       h('div', {}, h('h2', {}, '回報成立'), h('div', { class: 'stack' },
-        h('div', { class: 'row' }, freq, h('button', { onclick: () => resolve('reweight', { new_frequency: Number(freq.value) }) }, '調詞頻')),
+        h('div', { class: 'row' }, freq, h('button', { onclick: () => resolve('reweight', { new_frequency: freq.value }) }, '調詞頻')),
         h('div', { class: 'row' }, reading, h('button', { onclick: () => resolve('fix_reading', { new_bopomofo: reading.value }) }, '修正讀音')),
         h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, '修正讀音＝停用舊詞條＋新增正確讀音，會占草稿版本一個新詞名額。'),
         h('button', { class: 'danger', onclick: () => resolve('remove') }, '停用這個詞條'))),
@@ -739,32 +829,21 @@ function adminView(root) {
               `已加入「${r.text}」`)) packs(pack.pack_id);
           } }, '加入'))))));
     }
-    // 包裡可能有上千個詞條：先列 100 個，可以篩選或繼續展開
-    const filter = h('input', { class: 'grow', placeholder: '在包裡找詞或讀音' });
-    const list = h('div', { class: 'stack' });
-    let limit = 100;
-    filter.addEventListener('input', () => { limit = 100; drawList(); });
-    function drawList() {
-      const key = filter.value.trim();
-      const matched = entries.filter((e) => e.text.includes(key) || e.bopomofo.includes(key));
-      if (matched.length === 0) {
-        return list.replaceChildren(h('div', { class: 'empty' }, entries.length === 0 ? '還沒有詞條' : '包裡沒有符合的詞條'));
-      }
-      list.replaceChildren(h('table', {}, matched.slice(0, limit).map((e) => h('tr', {},
-        h('td', {}, e.text), h('td', { class: 'bopomofo muted' }, e.bopomofo),
-        h('td', {}, e.status !== 'active' && h('span', { class: 'chip warn' }, STATUS[e.status])),
-        h('td', { class: 'num' }, h('button', { class: 'small ghost', onclick: async () => {
-          if (await attempt(() => api(`/admin/packs/${pack.pack_id}/entries/${e.entry_id}`, { method: 'DELETE' }), `已移除「${e.text}」`)) packs(pack.pack_id);
-        } }, '移除'))))),
-        ...(matched.length > limit ? [h('button', { onclick: () => { limit += 100; drawList(); } },
-          `顯示更多（還有 ${fmt(matched.length - limit)} 個）`)] : []));
-    }
     side.replaceChildren(h('div', { class: 'panel stack' },
       h('div', { class: 'row' }, h('span', { class: 'big grow' }, pack.name), h('span', { class: 'chip' }, PACK[pack.status])),
       h('div', { class: 'row' }, q), found,
       h('h2', {}, `內容（${fmt(entries.length)} 個詞條）`),
-      entries.length > 0 && h('div', { class: 'row' }, filter), list));
-    drawList();
+      ...filterList(entries, {
+        placeholder: '在包裡找詞或讀音',
+        empty: '還沒有詞條',
+        matches: (e, key) => e.text.includes(key) || e.bopomofo.includes(key),
+        row: (e) => h('tr', {},
+          h('td', {}, e.text), h('td', { class: 'bopomofo muted' }, e.bopomofo),
+          h('td', {}, e.status !== 'active' && h('span', { class: 'chip warn' }, STATUS[e.status])),
+          h('td', { class: 'num' }, h('button', { class: 'small ghost', onclick: async () => {
+            if (await attempt(() => api(`/admin/packs/${pack.pack_id}/entries/${e.entry_id}`, { method: 'DELETE' }), `已移除「${e.text}」`)) packs(pack.pack_id);
+          } }, '移除'))),
+      }).filter(Boolean)));
   }
 
   async function users() {

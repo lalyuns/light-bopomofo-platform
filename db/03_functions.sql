@@ -185,6 +185,47 @@ BEGIN
 END $$;
 
 
+-- 撤回草稿版本裡的一筆變更（任何種類），以詞條為單位：
+--   add               刪掉 staged 詞條。審核加入的詞如果一個詞條都不剩，審核紀錄回到待審
+--   remove、reweight  只刪掉變更，詞條維持上線中
+-- 處理回報時寫進的變更也可以撤回；回報維持已處理（R17：處理完不能再改）。
+-- 樂觀鎖：比對詞條的 row_version。
+CREATE FUNCTION withdraw_change(
+  p_entry_id bigint, p_editor bigint, p_row_version integer, p_at timestamptz DEFAULT now()
+) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  r releases := lock_draft();
+  c release_changes;
+  e lexicon_entries;
+  reopened boolean := false;
+BEGIN
+  PERFORM assert_editor(p_editor, '撤回變更的人');
+  SELECT * INTO c FROM release_changes WHERE release_id = r.release_id AND entry_id = p_entry_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '這筆變更已經不在草稿版本裡，請重新整理' USING ERRCODE = 'LB003';
+  END IF;
+  SELECT * INTO e FROM lexicon_entries WHERE entry_id = p_entry_id AND row_version = p_row_version FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '這個詞條剛剛已被其他編輯修改，請重新整理' USING ERRCODE = 'LB003';
+  END IF;
+
+  DELETE FROM release_changes WHERE release_id = r.release_id AND entry_id = p_entry_id;
+  IF c.action = 'add' THEN
+    DELETE FROM lexicon_entries WHERE entry_id = p_entry_id;
+    UPDATE word_reviews SET status = 'pending', reviewer_id = NULL, decided_at = NULL
+     WHERE word_id = e.word_id AND status = 'approved'
+       AND NOT EXISTS (SELECT 1 FROM lexicon_entries WHERE word_id = e.word_id);
+    reopened := FOUND;
+  ELSE
+    -- 記下撤回的人；row_version 跟著加 1，別人的舊畫面就會失敗
+    UPDATE lexicon_entries SET updated_by = p_editor, updated_at = p_at WHERE entry_id = p_entry_id;
+  END IF;
+
+  RETURN jsonb_build_object('version', r.version, 'action', c.action, 'word_id', e.word_id, 'reopened', reopened);
+END $$;
+
+
 -- ==================== 5. 維護詞庫：停用、調詞頻 ====================
 -- 記在草稿版本的變更清單，發布時才真的套用。
 -- 同一版對同一詞條只有一筆變更（R14）：再改一次就合併，例如 500→800 又改成 600，只留 500→600；

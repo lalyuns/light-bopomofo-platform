@@ -3,12 +3,9 @@ import { Router } from 'express';
 import { pool, query, transaction } from '../db.js';
 import { requireUser } from '../auth.js';
 import { handle, HttpError } from '../errors.js';
+import { HAN_WORD, isReading, tidyReading, TYPED } from '../format.js';
 
 export const me = Router();
-
-// 一個詞：1–20 個漢字（基本區、擴充 A、相容區、擴充 B 以後），與資料庫的 han_text 相同。
-// 用 \u 跳脫寫碼位：直接貼相容區的字，可能被編輯器正規化成基本區的同形字，範圍就錯了。
-const HAN_WORD = /^[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u{20000}-\u{323AF}]{1,20}$/u;
 
 // ---------- 輸入法同步個人詞（不用登入，用已綁定的裝置識別） ----------
 /**
@@ -48,11 +45,8 @@ me.post('/devices/:deviceId/personal-words', handle(async (req, res) => {
   if (!Array.isArray(words) || words.length > 500) throw new HttpError(400, 'words 必須是陣列，最多 500 個');
   // 只收格式正確的：詞 1–20 個漢字、讀音是以空格分隔的注音音節（與 words、personal_words 的 domain 相同）
   const valid = words
-    .map((w) => ({ text: String(w?.text ?? '').trim(), bopomofo: String(w?.bopomofo ?? '').trim().replace(/\s+/g, ' '),
-                   status: w?.status ?? 'active' }))
-    .filter((w) => HAN_WORD.test(w.text)
-      && /^[ㄅ-ㄩˊˇˋ˙]+( [ㄅ-ㄩˊˇˋ˙]+)*$/.test(w.bopomofo) && w.bopomofo.length <= 100
-      && ['active', 'deleted'].includes(w.status));
+    .map((w) => ({ text: String(w?.text ?? '').trim(), bopomofo: tidyReading(w?.bopomofo), status: w?.status ?? 'active' }))
+    .filter((w) => HAN_WORD.test(w.text) && isReading(w.bopomofo) && ['active', 'deleted'].includes(w.status));
   // 同一批裡同一個詞＋讀音出現多次，以最後一次為準
   const latest = [...new Map(valid.map((w) => [`${w.text} ${w.bopomofo}`, w])).values()];
   await transaction(async (db) => {
@@ -103,7 +97,7 @@ me.post('/me/submissions', handle(async (req, res) => {
   const text = String(req.body.text ?? '').trim();
   const typed = String(req.body.typed ?? '').replace(/\s+/g, '');
   if (!HAN_WORD.test(text)) throw new HttpError(400, '詞要是 1 到 20 個漢字，不能有英數或符號');
-  if (!/^[ㄅ-ㄩˉˊˇˋ˙]{1,60}$/.test(typed)) throw new HttpError(400, '請輸入你打這個詞用的注音（首字或完整都可以）');
+  if (!TYPED.test(typed)) throw new HttpError(400, '請輸入你打這個詞用的注音（首字或完整都可以）');
   const [inLexicon] = await query(
     `SELECT 1 FROM lexicon_entries e JOIN words w USING (word_id) WHERE w.text = $1 AND e.status = 'active'`, [text]);
   if (inLexicon) throw new HttpError(409, '詞庫裡已經有這個詞了');
@@ -164,14 +158,19 @@ me.get('/me/personal-words', handle(async (req, res) => {
 
 me.post('/me/personal-words', handle(async (req, res) => {
   const text = String(req.body.text ?? '').trim();
-  const bopomofo = String(req.body.bopomofo ?? '').trim().replace(/\s+/g, ' ');
-  await query('INSERT INTO words (text) VALUES ($1) ON CONFLICT DO NOTHING', [text]);
-  // 刪掉過再加回來：同一筆改回 active（R19：以使用者、詞、讀音為單位不重複）
-  await query(
-    `INSERT INTO personal_words (user_id, word_id, bopomofo)
-     SELECT $1, word_id, $3 FROM words WHERE text = $2
-     ON CONFLICT (user_id, word_id, bopomofo) DO UPDATE SET status = 'active', updated_at = now()`,
-    [req.user.user_id, text, bopomofo]);
+  const bopomofo = tidyReading(req.body.bopomofo);
+  if (!HAN_WORD.test(text)) throw new HttpError(400, '詞要是 1 到 20 個漢字，不能有英數或符號');
+  if (!isReading(bopomofo)) throw new HttpError(400, '讀音要用注音符號與聲調，音節之間空一格');
+  // 同一個交易：個人詞寫不進去時，不留下沒人用的詞
+  await transaction(async (db) => {
+    await db.query('INSERT INTO words (text) VALUES ($1) ON CONFLICT DO NOTHING', [text]);
+    // 刪掉過再加回來：同一筆改回 active（R19：以使用者、詞、讀音為單位不重複）
+    await db.query(
+      `INSERT INTO personal_words (user_id, word_id, bopomofo)
+       SELECT $1, word_id, $3 FROM words WHERE text = $2
+       ON CONFLICT (user_id, word_id, bopomofo) DO UPDATE SET status = 'active', updated_at = now()`,
+      [req.user.user_id, text, bopomofo]);
+  });
   res.json({ ok: true });
 }));
 

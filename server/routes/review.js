@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { mongoDb, query, record } from '../db.js';
 import { requireEditor } from '../auth.js';
 import { handle, HttpError } from '../errors.js';
+import { isReading, parseFrequency, tidyReading } from '../format.js';
 
 export const review = Router();
 review.use(requireEditor);
@@ -38,6 +39,29 @@ async function suggestReadings(text, typedFull) {
     .slice(0, 6);
 }
 
+// 已決定「不收」或「封鎖」的詞：可以重新審核（R9）。依決定時間由新到舊，可用詞的一部分找
+review.get('/review/decided', handle(async (req, res) => {
+  const status = req.query.status === 'blocked' ? 'blocked' : 'rejected';
+  const q = String(req.query.q ?? '').trim().replace(/[\\%_]/g, '\\$&');
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  res.json({ words: await query(
+    `SELECT w.word_id, w.text, r.status, r.row_version, r.decided_at, u.display_name AS reviewer
+       FROM word_reviews r JOIN words w USING (word_id) LEFT JOIN users u ON u.user_id = r.reviewer_id
+      WHERE r.status = $1 AND ($2 = '' OR w.text LIKE '%' || $2 || '%')
+      ORDER BY r.decided_at DESC, w.word_id
+      LIMIT 50 OFFSET $3`, [status, q, offset]) });
+}));
+
+/** 檢查審核台送來的讀音清單：每個要有合法的讀音；詞頻沒填用 1000 */
+function parseReadings(readings) {
+  if (!Array.isArray(readings) || readings.length === 0) throw new HttpError(400, '至少要有一個讀音');
+  return readings.map((r) => {
+    const bopomofo = tidyReading(r?.bopomofo);
+    if (!isReading(bopomofo)) throw new HttpError(400, '讀音要用注音符號與聲調，音節之間空一格');
+    return { bopomofo, frequency: parseFrequency(r.frequency, 1000) };
+  });
+}
+
 review.get('/review/:wordId', handle(async (req, res) => {
   const word = await one(
     `SELECT w.word_id, w.text, r.status, r.row_version, r.decided_at, u.display_name AS reviewer
@@ -61,12 +85,9 @@ review.get('/review/:wordId', handle(async (req, res) => {
 // 加入：一個讀音占一個名額。兩位編輯搶最後一個名額，靠 approve_word 裡的 lock_draft() 排隊
 review.post('/review/:wordId/approve', handle(async (req, res) => {
   const { row_version: rowVersion, readings } = req.body;
-  if (!Array.isArray(readings) || readings.length === 0) throw new HttpError(400, '至少要有一個讀音');
   const { approve_word: version } = await one(
     'SELECT approve_word($1, $2, $3, $4)',
-    [req.params.wordId, req.user.user_id, rowVersion, JSON.stringify(readings.map((r) => ({
-      bopomofo: String(r.bopomofo).trim().replace(/\s+/g, ' '), frequency: Number(r.frequency) || 1000,
-    })))]);
+    [req.params.wordId, req.user.user_id, rowVersion, JSON.stringify(parseReadings(readings))]);
   const { text } = await one('SELECT text FROM words WHERE word_id = $1', [req.params.wordId]);
   history(req, req.params.wordId, text, 'pending', 'approved');
   res.json({ version });
@@ -94,23 +115,17 @@ review.post('/review/:wordId/withdraw', handle(async (req, res) => {
 
 review.post('/lexicon/:entryId/change', handle(async (req, res) => {
   const { action, new_frequency: freq, row_version: rowVersion } = req.body;
-  await query('SELECT change_entry($1, $2, $3, $4, $5)',
-    [req.params.entryId, req.user.user_id, rowVersion, action, freq ?? null]);
+  await query('SELECT change_entry($1, $2, $3, $4, $5)', [req.params.entryId, req.user.user_id, rowVersion, action,
+    action === 'reweight' ? parseFrequency(freq) : null]);
   res.json({ ok: true });
 }));
 
 // 新增讀音（或詞庫沒有的詞）：建立草稿中的詞條，占一個新詞名額。詞頻沒填用 1000
 review.post('/lexicon', handle(async (req, res) => {
   const text = String(req.body.text ?? '').trim();
-  const bopomofo = String(req.body.bopomofo ?? '').trim().replace(/\s+/g, ' ');
-  const given = req.body.frequency;
-  const frequency = given == null || given === '' ? 1000 : Number(given);
-  if (!/^[ㄅ-ㄩˊˇˋ˙]+( [ㄅ-ㄩˊˇˋ˙]+)*$/.test(bopomofo) || bopomofo.length > 100) {
-    throw new HttpError(400, '讀音要用注音符號與聲調，音節之間空一格');
-  }
-  if (!Number.isInteger(frequency) || frequency < 0 || frequency > 2147483647) {
-    throw new HttpError(400, '詞頻要是 0 以上的整數');
-  }
+  const bopomofo = tidyReading(req.body.bopomofo);
+  if (!isReading(bopomofo)) throw new HttpError(400, '讀音要用注音符號與聲調，音節之間空一格');
+  const frequency = parseFrequency(req.body.frequency, 1000);
   // 同一詞的同一讀音只有一筆（R13），先查是為了給看得懂的訊息；同時新增仍由 UNIQUE 擋下
   const existing = await one(
     `SELECT 1 FROM lexicon_entries e JOIN words w USING (word_id) WHERE w.text = $1 AND e.bopomofo = $2`,
@@ -141,7 +156,7 @@ review.get('/releases/:version', handle(async (req, res) => {
   if (!release) throw new HttpError(404, '找不到這個版本');
   const changes = await query(
     `SELECT c.entry_id, c.action, c.old_frequency, c.new_frequency, w.word_id, w.text, e.bopomofo, e.status,
-            s.name AS source, r.row_version AS review_row_version, r.status AS review_status,
+            s.name AS source, e.row_version AS entry_row_version,
             coalesce(rv.display_name, ed.display_name) AS editor
        FROM release_changes c
        JOIN lexicon_entries e USING (entry_id) JOIN words w USING (word_id) JOIN sources s USING (source_id)
@@ -154,11 +169,28 @@ review.get('/releases/:version', handle(async (req, res) => {
 }));
 
 review.post('/releases', handle(async (req, res) => {
-  const { version, max_new_words: max = 200, note } = req.body;
+  const { max_new_words: given, note } = req.body;
+  const version = String(req.body.version ?? '').trim();
+  if (!/^\d{1,4}(\.\d{1,4}){0,2}$/.test(version) || version.length > 10) {
+    throw new HttpError(400, '版本號只能是數字和小數點，例如 10.0');
+  }
+  const max = given == null || given === '' ? 200 : Number(given);
+  if (!Number.isInteger(max) || max < 1 || max > 100000) throw new HttpError(400, '新詞名額要是 1 到 100000 的整數');
   const [release] = await query(
     `INSERT INTO releases (version, max_new_words, created_by, note) VALUES ($1, $2, $3, NULLIF($4, ''))
      RETURNING release_id, version`, [version, max, req.user.user_id, note ?? '']);
   res.json(release);
+}));
+
+// 撤回草稿版本裡的一筆變更（新增、停用、調詞頻都可以）
+review.post('/releases/draft/changes/:entryId/withdraw', handle(async (req, res) => {
+  const { withdraw_change: result } = await one('SELECT withdraw_change($1, $2, $3)',
+    [req.params.entryId, req.user.user_id, req.body.row_version]);
+  if (result.reopened) {
+    const { text } = await one('SELECT text FROM words WHERE word_id = $1', [result.word_id]);
+    history(req, result.word_id, text, 'approved', 'pending');
+  }
+  res.json(result);
 }));
 
 // 刪除草稿版本。只能刪空的草稿、已發布的不能刪，兩者都由 releases_check 檢查（R15）

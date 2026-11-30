@@ -190,6 +190,10 @@ DECLARE
   e lexicon_entries%ROWTYPE;
   used integer;
 BEGIN
+  -- 一筆變更不能改掛到別的版本或詞條：否則可以把已發布版本的變更搬走（下面只檢查改完後的版本）
+  IF TG_OP = 'UPDATE' AND (NEW.release_id <> OLD.release_id OR NEW.entry_id <> OLD.entry_id) THEN
+    RAISE EXCEPTION '變更清單不能改版本或詞條；請刪除後重新寫入' USING ERRCODE = 'check_violation';
+  END IF;
   SELECT * INTO r FROM releases
    WHERE release_id = CASE WHEN TG_OP = 'DELETE' THEN OLD.release_id ELSE NEW.release_id END
      FOR UPDATE;
