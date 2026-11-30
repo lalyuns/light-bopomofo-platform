@@ -40,14 +40,15 @@ CREATE TEMP TABLE results (
   name text, index_name text, with_index numeric, without_index numeric, plan_with text, plan_without text);
 
 -- 比較有、沒有某個索引的速度：在子交易裡 DROP INDEX，量完故意丟錯誤，索引就回來了
-CREATE FUNCTION pg_temp.compare(name text, idx text, q text) RETURNS void
+-- 主鍵的索引不能直接 DROP INDEX，用 drop_sql 改成拿掉限制
+CREATE FUNCTION pg_temp.compare(name text, idx text, q text, drop_sql text DEFAULT NULL) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE w numeric; wo numeric; pw text; pwo text;
 BEGIN
   w := pg_temp.ms(q);
   pw := pg_temp.scans(q);
   BEGIN
-    EXECUTE format('DROP INDEX %I', idx);
+    EXECUTE coalesce(drop_sql, format('DROP INDEX %I', idx));
     wo := pg_temp.ms(q, 3);
     pwo := pg_temp.scans(q);
     RAISE EXCEPTION USING ERRCODE = 'BNCH1';

@@ -379,6 +379,7 @@ async function releasesView(root) {
     const isDraft = release.status === 'draft';
     detail.replaceChildren(h('div', { class: 'panel stack' },
       h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'margin:0' }, `${release.version} 的變更清單`),
+        isDraft && changes.length === 0 && h('button', { class: 'danger', onclick: () => removeDraft(release.version) }, '刪除草稿'),
         isDraft && h('button', { class: 'primary', onclick: publish }, `發布 ${release.version}`)),
       changes.length === 0 ? h('div', { class: 'empty' }, '沒有變更') : h('table', {},
         h('tr', {}, h('th', {}, '變更'), h('th', {}, '詞'), h('th', {}, '讀音'), h('th', { class: 'num' }, '詞頻'), h('th', {}, '經手'), isDraft && h('th', {})),
@@ -398,6 +399,10 @@ async function releasesView(root) {
     if (!confirm(`確定發布 ${draft.version}？發布後就不能再修改。`)) return;
     const res = await attempt(() => api('/releases/publish', { method: 'POST' }));
     if (res) { toast(`已發布 ${res.version}：新增 ${res.added}、停用 ${res.removed}、調詞頻 ${res.reweighted}`); route(); }
+  }
+  async function removeDraft(version) {
+    if (!confirm(`確定刪除空的草稿版本 ${version}？`)) return;
+    if (await attempt(() => api(`/releases/${version}`, { method: 'DELETE' }), `已刪除 ${version}`)) route();
   }
   async function create() {
     const version = prompt('新版本號', nextVersion);
@@ -724,9 +729,9 @@ function adminView(root) {
     q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 250); });
     async function search() {
       if (!q.value.trim()) return found.replaceChildren();
-      const { results } = await api(`/lexicon?mode=text&q=${encodeURIComponent(q.value.trim())}`);
+      const { results } = await api(`/admin/entries?q=${encodeURIComponent(q.value.trim())}`);
       const have = new Set(entries.map((e) => e.entry_id));
-      found.replaceChildren(h('table', {}, results.slice(0, 10).map((r) => h('tr', {},
+      found.replaceChildren(h('table', {}, results.map((r) => h('tr', {},
         h('td', {}, r.text), h('td', { class: 'bopomofo muted' }, r.bopomofo),
         h('td', { class: 'num' }, have.has(r.entry_id) ? h('span', { class: 'muted' }, '已在包裡')
           : h('button', { class: 'small', onclick: async () => {
@@ -734,16 +739,32 @@ function adminView(root) {
               `已加入「${r.text}」`)) packs(pack.pack_id);
           } }, '加入'))))));
     }
-    side.replaceChildren(h('div', { class: 'panel stack' },
-      h('div', { class: 'row' }, h('span', { class: 'big grow' }, pack.name), h('span', { class: 'chip' }, PACK[pack.status])),
-      h('div', { class: 'row' }, q), found,
-      h('h2', {}, `內容（${fmt(entries.length)} 個詞條）`),
-      entries.length === 0 ? h('div', { class: 'empty' }, '還沒有詞條') : h('table', {}, entries.slice(0, 300).map((e) => h('tr', {},
+    // 包裡可能有上千個詞條：先列 100 個，可以篩選或繼續展開
+    const filter = h('input', { class: 'grow', placeholder: '在包裡找詞或讀音' });
+    const list = h('div', { class: 'stack' });
+    let limit = 100;
+    filter.addEventListener('input', () => { limit = 100; drawList(); });
+    function drawList() {
+      const key = filter.value.trim();
+      const matched = entries.filter((e) => e.text.includes(key) || e.bopomofo.includes(key));
+      if (matched.length === 0) {
+        return list.replaceChildren(h('div', { class: 'empty' }, entries.length === 0 ? '還沒有詞條' : '包裡沒有符合的詞條'));
+      }
+      list.replaceChildren(h('table', {}, matched.slice(0, limit).map((e) => h('tr', {},
         h('td', {}, e.text), h('td', { class: 'bopomofo muted' }, e.bopomofo),
         h('td', {}, e.status !== 'active' && h('span', { class: 'chip warn' }, STATUS[e.status])),
         h('td', { class: 'num' }, h('button', { class: 'small ghost', onclick: async () => {
           if (await attempt(() => api(`/admin/packs/${pack.pack_id}/entries/${e.entry_id}`, { method: 'DELETE' }), `已移除「${e.text}」`)) packs(pack.pack_id);
-        } }, '移除')))))));
+        } }, '移除'))))),
+        ...(matched.length > limit ? [h('button', { onclick: () => { limit += 100; drawList(); } },
+          `顯示更多（還有 ${fmt(matched.length - limit)} 個）`)] : []));
+    }
+    side.replaceChildren(h('div', { class: 'panel stack' },
+      h('div', { class: 'row' }, h('span', { class: 'big grow' }, pack.name), h('span', { class: 'chip' }, PACK[pack.status])),
+      h('div', { class: 'row' }, q), found,
+      h('h2', {}, `內容（${fmt(entries.length)} 個詞條）`),
+      entries.length > 0 && h('div', { class: 'row' }, filter), list));
+    drawList();
   }
 
   async function users() {

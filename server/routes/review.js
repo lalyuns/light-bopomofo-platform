@@ -161,6 +161,13 @@ review.post('/releases', handle(async (req, res) => {
   res.json(release);
 }));
 
+// 刪除草稿版本。只能刪空的草稿、已發布的不能刪，兩者都由 releases_check 檢查（R15）
+review.delete('/releases/:version', handle(async (req, res) => {
+  const rows = await query('DELETE FROM releases WHERE version = $1 RETURNING version', [req.params.version]);
+  if (rows.length === 0) throw new HttpError(404, '找不到這個版本');
+  res.json({ ok: true });
+}));
+
 review.post('/releases/publish', handle(async (req, res) => {
   const { publish_release: result } = await one('SELECT publish_release($1)', [req.user.user_id]);
   res.json(result);

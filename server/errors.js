@@ -15,13 +15,14 @@ const STATUS = {
   23505: 409, // 重複（UNIQUE）
   23503: 400, // 外鍵：參照的資料不存在
   '22P02': 400, // 格式錯誤，例如 uuid
+  22001: 400, // 超過欄位長度，例如回報說明超過 200 字
 };
 
 export function errorHandler(err, req, res, _next) {
   const status = err.status ?? STATUS[err.code] ?? 500;
   if (status === 500) console.error(err);
   res.status(status).json({
-    error: status === 500 ? '伺服器發生錯誤' : err.message,
+    error: status === 500 ? '伺服器發生錯誤' : err.code === '22001' ? '輸入的內容太長' : err.message,
     code: err.code,
   });
 }

@@ -1,7 +1,7 @@
 // 帳號：註冊、登入、登出、目前的使用者
 import { Router } from 'express';
 import { query, transaction } from '../db.js';
-import { checkPassword, currentUser, hashPassword, requireUser } from '../auth.js';
+import { checkPassword, currentUser, hashPassword, lockActiveEditors, requireUser } from '../auth.js';
 import { handle, HttpError } from '../errors.js';
 
 export const account = Router();
@@ -47,13 +47,19 @@ account.post('/register', handle(async (req, res) => {
 //  - 個人詞標成刪除、訂閱取消，裝置下次同步時就會清掉
 //  - 裝置保留綁定：解除的話裝置就取不到刪除標記。之後可以改綁到別的帳號（me.js）；過去的投稿留在裝置上
 //  - 投票保留，但帳號不是 active，不會再計入排序（R2）
-// 三個更新在同一個交易裡做完，任何一步失敗就全部回復。
+// 三個更新在同一個交易裡做完，任何一步失敗就全部回復。唯一的在職編輯不能刪除帳號。
 account.post('/me/delete', requireUser, handle(async (req, res) => {
   const [row] = await query('SELECT password_hash FROM users WHERE user_id = $1', [req.user.user_id]);
   if (!checkPassword(String(req.body.password ?? ''), row.password_hash)) {
     throw new HttpError(401, '密碼錯誤');
   }
   await transaction(async (db) => {
+    if (req.user.role === 'editor') {
+      const editors = await lockActiveEditors(db);
+      if (editors.every((id) => id === req.user.user_id)) {
+        throw new HttpError(409, '你是唯一的編輯，不能刪除帳號；請先讓系統管理員指定另一位編輯');
+      }
+    }
     await db.query(
       `UPDATE users SET status = 'deleted', email = NULL, display_name = NULL, password_hash = 'deleted'
         WHERE user_id = $1`, [req.user.user_id]);

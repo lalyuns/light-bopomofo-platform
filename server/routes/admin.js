@@ -1,8 +1,8 @@
 // ⑧ 管理：只有編輯能用。詞庫包（建立、上架、下架、內容）與帳號（停權、解除停權）。
 // 狀態能不能這樣變由 02_triggers.sql 的 packs_check、pack_entries_only_active 等 trigger 檢查，這裡不重複寫規則。
 import { Router } from 'express';
-import { query } from '../db.js';
-import { requireEditor } from '../auth.js';
+import { query, transaction } from '../db.js';
+import { lockActiveEditors, requireEditor } from '../auth.js';
 import { handle, HttpError } from '../errors.js';
 
 export const admin = Router();
@@ -22,10 +22,12 @@ admin.get('/admin/packs', handle(async (req, res) => {
 // 新詞庫包一律是草稿（trigger 檢查），建立者是目前的編輯
 admin.post('/admin/packs', handle(async (req, res) => {
   const name = String(req.body.name ?? '').trim();
-  if (!name || name.length > 30) throw new HttpError(400, '名稱要 1 到 30 個字');
+  if (!name || [...name].length > 30) throw new HttpError(400, '名稱要 1 到 30 個字');
+  const description = String(req.body.description ?? '').trim();
+  if ([...description].length > 200) throw new HttpError(400, '說明最多 200 個字');
   const [pack] = await query(
     `INSERT INTO packs (name, description, owner_id) VALUES ($1, NULLIF($2, ''), $3) RETURNING pack_id`,
-    [name, String(req.body.description ?? '').trim(), req.user.user_id]);
+    [name, description, req.user.user_id]);
   res.json(pack);
 }));
 
@@ -67,6 +69,17 @@ admin.delete('/admin/packs/:packId/entries/:entryId', handle(async (req, res) =>
   res.json({ ok: true });
 }));
 
+// 找詞條加進詞庫包。不用 /lexicon：那支會把查詢寫進 query_logs，編輯整理詞庫包不算使用者查詞
+admin.get('/admin/entries', handle(async (req, res) => {
+  const q = String(req.query.q ?? '').trim().replace(/[\\%_]/g, '\\$&');
+  if (!q) return res.json({ results: [] });
+  res.json({ results: await query(
+    `SELECT e.entry_id, w.text, e.bopomofo, e.frequency
+       FROM lexicon_entries e JOIN words w USING (word_id)
+      WHERE e.status = 'active' AND w.text LIKE '%' || $1 || '%'
+      ORDER BY e.frequency DESC LIMIT 10`, [q]) });
+}));
+
 // ---------- 帳號 ----------
 
 // 依 email 或顯示名稱找帳號；附上投票數，方便判斷是不是洗票帳號
@@ -90,9 +103,13 @@ admin.post('/admin/users/:userId/status', handle(async (req, res) => {
   const { status } = req.body;
   if (!['active', 'suspended'].includes(status)) throw new HttpError(400, 'status 只能是 active 或 suspended');
   if (Number(req.params.userId) === req.user.user_id) throw new HttpError(400, '不能停權自己');
-  const rows = await query(
-    `UPDATE users SET status = $1 WHERE user_id = $2 AND status <> 'deleted' RETURNING user_id`,
-    [status, req.params.userId]);
-  if (rows.length === 0) throw new HttpError(404, '找不到這個帳號，或它已被刪除');
+  await transaction(async (db) => {
+    // 兩位編輯同時互相停權，兩邊都通過上面的檢查就沒有編輯了：鎖住之後再確認自己還在職
+    const editors = await lockActiveEditors(db);
+    if (!editors.includes(req.user.user_id)) throw new HttpError(403, '你的帳號剛剛被停權');
+    const { rowCount } = await db.query(
+      `UPDATE users SET status = $1 WHERE user_id = $2 AND status <> 'deleted'`, [status, req.params.userId]);
+    if (rowCount === 0) throw new HttpError(404, '找不到這個帳號，或它已被刪除');
+  });
   res.json({ ok: true });
 }));
