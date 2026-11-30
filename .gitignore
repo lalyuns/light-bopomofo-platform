@@ -7,3 +7,12 @@ __pycache__/
 data/raw/
 data/build/
 server/node_modules/
+# 書面報告：學號與編譯產物（PDF 含學號）不進公開的 repo
+docs/report/members.tex
+docs/report/*.pdf
+docs/report/*.aux
+docs/report/*.log
+docs/report/*.out
+docs/report/*.fls
+docs/report/*.fdb_latexmk
+docs/report/*.xdv

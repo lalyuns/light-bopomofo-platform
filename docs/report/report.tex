@@ -1,0 +1,776 @@
+% 期末專案書面報告，版型沿用期末專案計劃書。
+% 編譯：在 docs/report/ 執行  latexmk -xelatex report.tex
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[margin=1.6cm,bottom=2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{xeCJK}
+\usepackage{zhnumber}
+\usepackage{booktabs,array,tabularx,longtable}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{fancyvrb}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,shapes.geometric,arrows.meta,fit,calc,backgrounds}
+\usepackage[hidelinks]{hyperref}
+
+% ---------- 字型：中文標楷體，英數用 Latin Modern ----------
+\IfFontExistsTF{DFKai-SB}
+  {\newcommand{\kaifont}{DFKai-SB}}   % Windows 的標楷體
+  {\newcommand{\kaifont}{BiauKai}}    % macOS 的標楷體
+\setCJKmainfont[AutoFakeBold=2.5]{\kaifont}
+\setCJKsansfont[AutoFakeBold=2.5]{\kaifont}
+\setCJKmonofont[AutoFakeBold=2.5]{\kaifont}
+% 注音聲調符號交給中文字型
+\xeCJKDeclareCharClass{CJK}{"02C7,"02C9,"02CA,"02CB,"02D9}
+
+% ---------- 版面 ----------
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt plus 1pt}
+\linespread{1.12}
+\emergencystretch=3em
+\titleformat{\section}{\Large\bfseries}{\thesection}{1em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{\thesubsubsection}{1em}{}
+\titlespacing*{\section}{0pt}{10pt plus 3pt}{5pt}
+\titlespacing*{\subsection}{0pt}{8pt plus 2pt}{4pt}
+\titlespacing*{\subsubsection}{0pt}{6pt plus 2pt}{3pt}
+\setlist{nosep,leftmargin=2em}
+
+% 圖表編號用中文數字：表一、圖三
+\renewcommand{\thetable}{\zhnumber{\arabic{table}}}
+\renewcommand{\thefigure}{\zhnumber{\arabic{figure}}}
+\renewcommand{\tablename}{表}
+\renewcommand{\figurename}{圖}
+\DeclareCaptionLabelFormat{zh}{#1#2}
+\captionsetup{labelformat=zh,labelsep=quad,font=small,justification=centering,skip=4pt}
+\captionsetup[table]{position=top}
+
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\pk}[1]{\underline{\code{#1}}}
+\renewcommand{\arraystretch}{1.1}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\fvset{fontsize=\scriptsize,frame=single,framerule=0.3pt,framesep=5pt,formatcom=\xeCJKVerbAddon}
+
+% 圖表跟著文字走（不浮動），版面和計劃書一樣
+\newenvironment{inline}[1]
+  {\par\addvspace{6pt}\noindent\begin{minipage}{\linewidth}\centering\captionsetup{type=#1}}
+  {\end{minipage}\par\addvspace{6pt}}
+
+% 提案書擷取的向量圖，原尺寸放入
+\newcommand{\proposalfig}[4][0.78]{%
+  \begin{inline}{figure}
+    \includegraphics[scale=#1]{figures/#2.pdf}
+    \caption{#3}\label{#4}
+  \end{inline}}
+% 兩張關聯綱要圖並排
+\newcommand{\halffig}[3]{%
+  \begin{minipage}[b]{0.49\linewidth}\centering
+    \includegraphics[scale=0.8,max width=\linewidth]{figures/#1.pdf}
+    \captionof{figure}{#2}\label{#3}
+  \end{minipage}}
+% 指令清單：直接引用 sql/ 裡實際執行過的檔案
+\newcommand{\listing}[1]{\VerbatimInput{sql/#1}}
+\newcommand{\cmd}[1]{\par\addvspace{5pt}\textbf{#1}\par\nopagebreak}
+\usepackage[export]{adjustbox}
+
+\begin{document}
+
+% ---------- 標題 ----------
+\begin{center}
+  {\LARGE\bfseries 資料庫管理（115-1）期末專案書面報告}\\[6pt]
+  {\Large\bfseries 輕注音詞庫共享平台}\\[6pt]
+  {\large 第 4 組}\\[6pt]
+  % 學號放在不進版本控制的 members.tex；沒有這個檔案時只列姓名
+  \IfFileExists{members.tex}{\input{members.tex}}{闕以諾\quad 顧懷允\quad 周緯倫\quad 劉威廷}\\[6pt]
+  {\small 程式碼：\url{https://github.com/lalyuns/light-bopomofo-platform}\quad 展示影片（YouTube）：【待補連結】}
+\end{center}
+
+\section{專案簡介}
+輕注音是本組組員開發、已公開發布的開源注音輸入法（macOS、Windows），使用者每個字只打第一個注音符號，例如「ㄋㄏㄇ」就能選到「你好嗎」。因為一組首字注音可能對應很多詞，詞庫有沒有收錄想打的詞、詞頻是否合理，直接決定輸入法好不好用。原本的詞庫來自新酷音的 \code{tsi.csv}，新詞只能靠維護者一個人加入。
+
+本專案把它擴充成多使用者、多編輯協作的「輕注音詞庫共享平台」：使用者同步個人詞、分享新詞、投票與回報錯詞；詞庫編輯依使用次數與票數審核新詞，在每版的名額內放進草稿版本後發布，每版的變更都有紀錄。資料庫有 16 張關聯式資料表（約 369 萬筆），查詞、選字與審核歷程存放在 MongoDB（約 205 萬筆）。
+
+\textbf{貫穿全文的例子。}詞庫沒有「國旅券」時，它出現在待審列表第一位（1,904 台裝置打過、淨票 $+641$）；編輯以讀音「ㄍㄨㄛˊ ㄌㄩˇ ㄑㄩㄢˋ」把它加入尚未發布的草稿版本 9.0（目前最新為 8.0），發布後輸入「ㄍㄌㄑ」就能直接查到。
+
+\section{系統分析}
+系統的使用者有四種。\textbf{一般使用者}自行註冊，分享與投票新詞、查詢與回報詞庫、管理自己的裝置與個人詞。\textbf{詞庫編輯}（業務經營者）擁有一般使用者的所有功能，另負責審核、維護詞庫與發布版本。\textbf{資料分析師}用六項分析決定審核與維護的優先順序，可在網頁的分析頁查看，也能直接對兩個資料庫下查詢。\textbf{系統管理員}在資料庫中指定編輯角色。另外，未登入的輸入法以「匿名裝置」身分分享新詞，但不能投票或回報。帳號可被停權（票不計入排序）；刪除帳號時清空 email 與名稱，但保留投票、回報與審核紀錄。各功能與它們讀寫的資料表如表\ref{tab:functions}，完整的 21 條操作規則（R1--R21）列於附錄~\ref{app:rules}。新詞從投稿到發布的流程如圖\ref{fig:flow}。
+
+\begin{inline}{table}
+\caption{系統功能與支援它們的資料表}\label{tab:functions}
+\scriptsize\renewcommand{\arraystretch}{0.98}
+\begin{tabularx}{\linewidth}{@{\quad}P{2.2cm}LP{4.2cm}@{}}
+\toprule
+功能 & 做法與規則 & 用到的表 \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{一般使用者}}\\
+帳號 & 註冊、登入、刪除自己的帳號。 & \code{users} \\
+綁定裝置 & 輸入法產生裝置碼（UUID），登入後綁定帳號；一帳號可綁多台，一台同時只屬一個帳號。網頁投稿視為平台為「網頁」的裝置。 & \code{users}、\code{devices} \\
+同步個人詞 & 以「詞＋讀音」為單位新增、刪除；刪除只做標記，裝置取回上次同步後的變更。 & \code{personal_words} \\
+分享新詞 & 輸入法或網頁上傳詞庫沒有的詞、所打注音與次數；同裝置同打法只記一筆。被封鎖或含英數的詞不收。 & \code{words}、\code{submissions}、\code{word_reviews} \\
+投票 & 對待審新詞按讚或倒讚，每人每詞一票，可改投或收回，審核後不能再投。 & \code{votes} \\
+查詢詞庫 & 以詞的一部分、完整注音或首字注音查詢讀音、詞頻、來源與常接的詞。 & \code{lexicon_entries}、\code{word_pairs}、MongoDB \\
+回報錯詞 & 回報讀音錯誤、不是詞或不當用語並追蹤結果；同類問題處理完前不能重複回報。 & \code{reports} \\
+訂閱詞庫包 & 訂閱上架中的主題詞庫包，同步時一併下載。 & \code{packs}、\code{subscriptions} \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{詞庫編輯}}\\
+審核新詞 & 依裝置數、使用次數、淨票數或時間排序，決定加入、不收或封鎖；加入時填完整讀音與詞頻。不收與封鎖可重新審核。兩人同時審同一詞時只有先送出者生效。 & \code{word_reviews}、\code{submissions}、\code{votes} \\
+新詞名額 & 每版新增詞條有上限（預設 200，建立版本時可設定）；同時只有一個草稿版本，額滿時發布後建立下一版。 & \code{releases}、\code{release_changes} \\
+維護詞庫 & 新增讀音、調整詞頻或停用詞條（不刪除）；每次修改都寫入草稿版本的變更清單，發布前可撤回。 & \code{lexicon_entries}、\code{release_changes} \\
+處理回報 & 回報成立就修正詞條後標為已處理，否則駁回；記錄處理者與時間。 & \code{reports} \\
+發布版本 & 依序發布草稿版本，發布後的版本與變更清單不可修改；空的草稿可以刪除。 & \code{releases} \\
+管理 & 建立、上架、下架詞庫包；停權洗票帳號；查看待審數、活躍裝置等統計。 & \code{packs}、\code{pack_entries}、\code{users} \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{資料分析師與系統管理員}}\\
+營運分析 & 找出該先審的詞、可能被灌票的詞、品質差的來源、審核等待時間、詞頻偏低的詞、各版新詞的使用情形。 & PostgreSQL、MongoDB \\
+指定角色 & 系統管理員在資料庫中把帳號設為編輯。 & \code{users} \\
+\bottomrule
+\end{tabularx}
+\end{inline}
+
+\begin{inline}{figure}
+\begin{tikzpicture}[font=\footnotesize,
+  box/.style={draw,rounded corners=1.5pt,align=center,minimum height=1.05cm,text width=2.35cm,fill=white},
+  ask/.style={draw,diamond,aspect=2.4,align=center,inner sep=1pt,fill=white},
+  tbl/.style={font=\ttfamily\tiny,text=gray},
+  ->,>=Stealth]
+  \node[box] (type) at (0,0) {逐字選出詞庫\\沒有的詞};
+  \node[box] (up) at (3.5,0) {輸入法同步時\\上傳投稿\\{\ttfamily\tiny\color{gray}submissions}};
+  \node[box] (vote) at (7,0) {其他使用者\\按讚或倒讚\\{\ttfamily\tiny\color{gray}votes}};
+  \node[box] (ime) at (14.6,0) {輸入法下載\\詞庫更新};
+  \node[box] (sort) at (0,-2.7) {依裝置數、使用次數、\\淨票數排序\\{\ttfamily\tiny\color{gray}candidate\_stats}};
+  \node[ask] (accept) at (3.9,-2.7) {加入？};
+  \node[ask] (quota) at (7.6,-2.7) {草稿版本\\還有名額？};
+  \node[box] (entry) at (11.2,-2.7) {建立詞條並\\寫入變更清單\\{\ttfamily\tiny\color{gray}release\_changes}};
+  \node[box] (pub) at (14.6,-2.7) {發布版本\\{\ttfamily\tiny\color{gray}releases}};
+  \node[box] (reject) at (3.9,-4.9) {不收或封鎖\\{\ttfamily\tiny\color{gray}word\_reviews}};
+  \node[box] (full) at (7.6,-4.9) {交易回復；發布後\\建立下一版};
+  \draw (type) -- (up); \draw (up) -- (vote);
+  \draw (vote.south) -- ++(0,-0.65) -| (sort.north);
+  \draw (sort) -- (accept);
+  \draw (accept) -- node[above]{是} (quota);
+  \draw (quota) -- node[above]{是} (entry);
+  \draw (entry) -- (pub); \draw (pub) -- (ime);
+  \draw (accept) -- node[right]{否} (reject);
+  \draw (quota) -- node[right]{否} (full);
+  \begin{scope}[on background layer]
+    \node[draw=gray!60,fill=gray!8,rounded corners,fit=(type)(up)(vote)(ime),inner xsep=6pt,inner ysep=11pt] (g1) {};
+    \node[draw=gray!60,fill=gray!8,rounded corners,fit=(sort)(accept)(quota)(entry)(pub)(reject)(full),inner xsep=6pt,inner ysep=11pt] (g2) {};
+  \end{scope}
+  \node[anchor=north west,font=\footnotesize\bfseries] at (g1.north west) {一般使用者與輸入法};
+  \node[anchor=south west,font=\footnotesize\bfseries] at (g2.south west) {詞庫編輯};
+\end{tikzpicture}
+\caption{新詞從投稿到發布的流程：要通過「審核」與「名額」兩道關卡}\label{fig:flow}
+\end{inline}
+
+\section{系統設計}
+\subsection{ER Diagram}
+本節以 Chen 表示法描述概念模型：雙框為弱實體與識別關係，雙線為全部參與，虛線底線為弱實體的部分鍵，虛線橢圓為衍生屬性，分圖中灰底的實體屬於其他部分。系統共有 11 個實體（4 個弱實體）與 20 個關係，因此先以圖\ref{fig:er} 呈現只含實體、關係與基數比的總覽，再分成五個部分畫出含屬性的 ER 圖；各部分支援的功能見表\ref{tab:functions} 的最後一欄。
+
+\proposalfig[0.9]{er-overview}{輕注音詞庫共享平台的 ER Diagram 總覽（省略屬性與編輯的操作關係）}{fig:er}
+
+總覽以 \code{USER}、\code{WORD}、\code{LEXICON_ENTRY} 三個實體為核心：使用者透過裝置投稿新詞、對詞投票、存個人詞；被收錄的詞有一到多個讀音，每個讀音是一筆正式詞條，可被回報、放進詞庫包、記入版本變更。編輯操作留下的 5 個一對多關係（\code{EDIT}、\code{DECIDE}、\code{BUILD}、\code{HANDLE}、\code{CREATE}）只畫在分圖中；「只有編輯能參與」這個限制無法在 ER 圖表達，以 trigger 檢查。
+
+\subsubsection{帳號與裝置}
+\proposalfig[0.82]{er-account}{帳號與裝置部分的 ER Diagram}{fig:er-account}
+\code{USER} 是所有註冊的使用者，\code{role} 只有一般使用者與編輯兩種；編輯本來就擁有一般使用者的所有功能，所以不必把角色設計成多值屬性。\code{DEVICE} 是安裝輕注音的電腦或投稿用的網頁，鍵 \code{device_id} 是輸入法產生的 UUID，\code{last_synced_at} 用來統計活躍裝置。
+
+\code{OWN} 是一對多關係，\code{DEVICE} 為部分參與，代表匿名裝置（規則 R3）。裝置改綁帳號時只改變它參與的 \code{OWN}，過去的投稿自然歸到新帳號。
+
+\subsubsection{詞與正式詞庫}
+\proposalfig[0.82]{er-lexicon}{詞與正式詞庫部分的 ER Diagram（虛線表示 \code{initials} 由 \code{bopomofo} 推得）}{fig:er-lexicon}
+\code{WORD} 是詞的字串，不論是否已被收錄；\code{word_id} 與 \code{text} 都是鍵，\code{corpus_count} 是它在 FineWeb-2 語料中的出現次數。正式詞庫、投稿、投票與個人詞都指向同一個 \code{WORD}。
+
+\code{LEXICON_ENTRY} 是「一個詞的一個讀音」，例如「覺得」有兩筆。讀音離開詞就沒有意義，所以它是依附於 \code{WORD} 的弱實體，部分鍵為 \code{bopomofo}；\code{WORD} 在 \code{READ_AS} 中為部分參與，因為待審的新詞還沒有詞條。首字注音 \code{initials}（如「ㄍㄌㄑ」）可由 \code{bopomofo} 推得，畫成衍生屬性、不儲存（第~\ref{sec:opt} 節以運算式索引支援查詢）。
+
+\code{SOURCE} 記錄新酷音、使用者投稿與編輯三種詞條來源，每筆詞條都必須有來源；新增資料來源只需多一個 \code{SOURCE}。\code{FOLLOW} 是 \code{WORD} 的多對多遞迴關係，\code{pmi} 表示前詞與後詞一起出現的程度，供查詢「常接的詞」。\code{EDIT} 記錄最後修改詞條的編輯，匯入後從未修改的詞條不參與。
+
+\subsubsection{新詞投稿與審核}
+\proposalfig[0.82]{er-submission}{新詞投稿與審核部分的 ER Diagram}{fig:er-submission}
+\code{SUBMISSION} 是「某台裝置以某組注音打出某個詞」的累計紀錄。同一台裝置可能用首字注音與完整注音打出同一個詞，這兩筆要分開記錄，但多對多關係中同一對實體只能有一個關係實例，所以把它設計成同時依附於 \code{DEVICE} 與 \code{WORD} 的弱實體，部分鍵為 \code{typed}。投稿不直接連到 \code{USER}：投稿者可經由 \code{OWN} 查到，重複記錄會在裝置改綁時不一致。
+
+\code{VOTE} 是多對多關係，\code{value} 為 $+1$ 或 $-1$；改投時更新、收回時刪除（規則 R7）。\code{WORD_REVIEW} 是依附於 \code{WORD} 的一對一弱實體：只有新詞需要審核，若把審核狀態放在 \code{WORD}，約 15 萬個正式詞的這些屬性都會是空值。\code{DECIDE} 記錄做決定的編輯與時間，待審時不參與。
+
+\subsubsection{個人詞與詞庫包}
+\proposalfig[0.82]{er-pack}{個人詞與詞庫包部分的 ER Diagram}{fig:er-pack}
+\code{PERSONAL_WORD} 和 \code{SUBMISSION} 一樣是有兩個擁有者（\code{USER}、\code{WORD}）的弱實體，部分鍵為讀音，因為同一人可為同一詞存多個讀音。刪除只把 \code{status} 改為已刪除，其他裝置依 \code{updated_at} 同步時才知道要刪掉（規則 R19）。它參照 \code{WORD} 而非 \code{LEXICON_ENTRY}，因為個人詞通常是詞庫沒有的詞。
+
+\code{PACK} 由編輯建立（\code{BUILD}），\code{name} 不可重複。\code{CONTAIN} 是多對多關係，同一筆詞條可放在多個詞庫包；放的是詞條而不是詞，因為下載時需要讀音。\code{SUBSCRIBE} 是多對多關係，取消時只改 \code{status}，重新訂閱時更新原本那一筆（規則 R20）。
+
+\subsubsection{回報與版本}
+\proposalfig[0.82]{er-release}{回報與版本部分的 ER Diagram}{fig:er-release}
+\code{REPORT} 設計成實體而非關係，因為同一人可在前一筆處理完後再對同一詞條回報同類問題，回報本身也要被編輯處理。它參與三個一對多關係：\code{FILE}（回報者）與 \code{ABOUT}（詞條）為全部參與；\code{HANDLE} 記錄處理的編輯與 \code{handled_at}，待處理時不參與（規則 R17）。
+
+\code{RELEASE} 是詞庫版本，\code{version} 不可重複，\code{max_new_words} 為新詞名額，草稿版本沒有 \code{published_at}。\code{CHANGE} 是每個版本的變更清單，\code{action} 為新增、停用或調整詞頻，並記錄前後詞頻。它是多對多關係，所以同一版本對同一詞條只有一個變更（規則 R14）；一個版本已用的名額，就是它的 \code{CHANGE} 中新增的個數（規則 R11）。例如加入「國旅券」時，系統建立一筆詞條，並以新增的 \code{CHANGE} 連到草稿版本 9.0。
+
+\subsection{Relational Database Schema}
+我們依 ER-to-Relational 的轉換步驟把 ER Diagram 轉成 16 張表。表名採用 PostgreSQL 慣用的小寫複數（\code{USER} 轉成 \code{users}，也避開保留字 \code{user}），轉換原則如下：
+\begin{enumerate}
+  \item \textbf{強實體}各成一張表，ER 圖的鍵成為主鍵；第二個鍵（如 \code{users.email}、\code{words.text}）以 UNIQUE 保留。
+  \item \textbf{弱實體}的主鍵由擁有者的主鍵加上部分鍵組成，例如 \code{submissions} 的 \code{(device_id, word_id, typed)}；唯一的例外是 \code{lexicon_entries}（第~\ref{sec:schema-lexicon} 小節）。
+  \item \textbf{一對多關係}在「多」的一邊加外鍵，關係的屬性一起移過去，例如 \code{DECIDE} 成為 \code{word_reviews} 的 \code{reviewer_id} 與 \code{decided_at}；部分參與的一方外鍵可為 NULL。
+  \item \textbf{多對多關係}各成一張表，主鍵由兩邊的主鍵組成；遞迴關係 \code{FOLLOW} 的兩個外鍵命名為 \code{word_id} 與 \code{next_word_id}。
+  \item \textbf{衍生屬性} \code{initials} 不建欄位；另為會被多位編輯同時修改的兩張表加上樂觀鎖用的 \code{row_version}（第~\ref{sec:tx} 節）。
+\end{enumerate}
+以下依五個部分畫出關聯式綱要圖：底線為主鍵，箭頭由外鍵指向被參照的主鍵，虛線框是其他部分的表。
+
+\subsubsection{帳號與裝置}
+\proposalfig[0.82]{schema-account}{帳號與裝置部分的關聯式綱要圖}{fig:s-account}
+\code{devices} 的主鍵直接使用輸入法產生的 UUID：裝置第一次連線時還沒有帳號，必須自己帶著識別碼，而且這個碼不會改變。外鍵 \code{devices.user_id} 可為 NULL，代表匿名裝置。
+
+\subsubsection{詞與正式詞庫}\label{sec:schema-lexicon}
+\proposalfig[0.82]{schema-lexicon}{詞與正式詞庫部分的關聯式綱要圖}{fig:s-lexicon}
+\code{words} 被 6 張表參照（其中 \code{word_pairs} 有 200 萬筆），用整數 \code{word_id} 當外鍵比重複存放詞的字串省空間，\code{text} 則以 UNIQUE 保留。\code{lexicon_entries} 依弱實體規則應以 \code{(word_id, bopomofo)} 為主鍵，但它被 \code{reports}、\code{pack_entries}、\code{release_changes} 參照，複合鍵會讓三張表都重複存放讀音字串，因此改用 surrogate key \code{entry_id}，並以 UNIQUE \code{(word_id, bopomofo)} 保留原本的識別規則（規則 R13）。\code{updated_by} 可為 NULL，代表未經編輯修改。
+
+\subsubsection{新詞投稿與審核、個人詞與詞庫包}
+\code{submissions} 的主鍵 \code{(device_id, word_id, typed)} 讓上傳時能判斷是否已有同一筆投稿（規則 R5）；\code{votes} 的主鍵 \code{(user_id, word_id)} 保證每人每詞一票；\code{word_reviews} 的主鍵 \code{word_id} 同時是外鍵，所以一個詞最多一筆審核紀錄。
+
+\code{subscriptions} 的主鍵 \code{(user_id, pack_id)} 不含時間，所以同一人對同一詞庫包只有一筆訂閱紀錄，重新訂閱時更新這一筆（規則 R20）。
+\begin{center}
+\halffig{schema-submission}{新詞投稿與審核部分的關聯式綱要圖}{fig:s-submission}\hfill
+\halffig{schema-pack}{個人詞與詞庫包部分的關聯式綱要圖}{fig:s-pack}
+\end{center}
+
+\subsubsection{回報與版本}
+\proposalfig[0.82]{schema-release}{回報與版本部分的關聯式綱要圖}{fig:s-release}
+\code{reports} 的 \code{user_id}（回報者）與 \code{handler_id}（處理者）都參照 \code{users}，後者在處理完成前為 NULL。\code{release_changes} 的主鍵 \code{(release_id, entry_id)} 保證同一版本對同一詞條只有一筆變更（規則 R14）。
+
+\subsection{Data Dictionary}
+16 張表的資料字典（欄位意義、型別、鍵、限制與值域）列於附錄~\ref{app:dict}，完整性規則列於附錄~\ref{app:rules}。MongoDB 的三個 collection 欄位如下：\code{query_logs}（\code{user_id}、\code{mode}、\code{query}、\code{result_count}、\code{top_entry_ids}、\code{ts}）、\code{selection_events}（\code{device_id}、\code{app_version}、\code{typed}、\code{entry_id}、\code{rank}、\code{shown}、\code{ts}）、\code{review_history}（\code{word_id}、\code{text}、\code{from}、\code{to}、\code{editor_id}、\code{ts}）。
+
+\subsection{正規化分析}
+我們逐表檢查候選鍵與所有非平凡函數相依（FD）：每張表的非平凡 FD 都是「候選鍵 $\to$ 其餘欄位」，其中 \code{users}、\code{sources}、\code{words}、\code{lexicon_entries}、\code{packs}、\code{releases} 各有兩個候選鍵（第二個以 UNIQUE 保留）。重點如下。
+\begin{description}[font=\bfseries,leftmargin=3.4em,labelwidth=3em]
+  \item[1NF] 沒有多值或複合屬性；一個詞的多個讀音、一個詞庫包的多筆詞條都各占一列。讀音 \code{bopomofo} 總是整體比對與顯示，視為單一值。
+  \item[2NF] 複合主鍵表的非鍵屬性都描述「整個組合」，例如 \code{use_count} 少了任一主鍵欄位都無法決定。我們刻意不在 \code{submissions} 存 \code{user_id}，否則會形成 \code{device_id} $\to$ \code{user_id} 的部分相依。
+  \item[3NF] 首字注音若存成欄位，會形成 \code{entry_id} $\to$ \code{bopomofo} $\to$ \code{initials} 的遞移相依，所以不儲存，改用運算式索引（第~\ref{sec:opt} 節）；票數也不存在 \code{words} 上，由 \code{votes} 即時計算。
+  \item[BCNF] 每條非平凡 FD 的左邊都是候選鍵，16 張表都符合 BCNF。
+  \item[4NF] 每個多對多關係都獨立成表。若把詞庫包內容與訂閱合併成 \code{(pack_id, entry_id, user_id)}，就會有 \code{pack_id} $\twoheadrightarrow$ \code{entry_id} 的非平凡 MVD；拆開後沒有非平凡 MVD。
+\end{description}
+
+\textbf{去正規化的取捨：}待審列表要把約 95 萬筆投稿依詞彙總，即時計算要數秒，因此以 materialized view \code{candidate_stats} 事先算好投稿統計，後端每 10 分鐘重算一次；審核狀態與票數仍即時查詢。它是可重算的衍生資料，不影響上述正規化結果，代價是投稿統計最多延遲 10 分鐘（效能比較見第~\ref{sec:opt} 節）。
+
+\subsection{刪除策略}
+大部分資料以狀態欄位代替刪除，因為仍被其他紀錄參照，或需要用於分析與同步：帳號改為已刪除並清空個人資料，詞條改為停用，個人詞、封鎖的新詞、詞庫包、訂閱與回報只改狀態。會真的刪除的只有收回的票、草稿詞庫包、移出詞庫包的詞條、尚未發布就撤回的詞條與變更，以及空的草稿版本。外鍵幾乎都是 NO ACTION（效果等同 RESTRICT），誤刪仍被參照的資料會被資料庫拒絕。
+
+草稿版本裡的任何一筆變更在發布前都能撤回：撤回新增會刪掉草稿詞條（審核加入的詞如果沒有剩下任何詞條，回到待審），撤回停用或調詞頻只刪掉那筆變更。刪除帳號時裝置保留綁定，下次同步可以取回個人詞的刪除標記，之後可以改綁到其他帳號。
+
+\section{系統實作}
+系統採用 client-server 架構（圖\ref{fig:arch}）：輸入法與網頁只透過後端 REST API 存取資料，後端負責驗證權限、呼叫資料庫的交易函式與寫入行為紀錄。三個服務以 Docker Compose 啟動，第一次啟動時從備份自動還原兩個資料庫。
+
+\begin{inline}{figure}
+\begin{tikzpicture}[font=\footnotesize,
+  box/.style={draw,align=center,text width=3.1cm,minimum height=1.25cm},
+  >=Stealth]
+  \node[box] (ime) at (0,1.1) {\textbf{輸入法}\\macOS／Windows\\上傳新詞、同步};
+  \node[box] (web) at (0,-1.1) {\textbf{網頁前端}\\HTML／JavaScript\\依角色顯示功能};
+  \node[box,minimum height=3.45cm] (api) at (5.5,0) {\textbf{後端 REST API}\\Node.js\\Express\\[4pt]驗證登入與權限\\呼叫交易函式\\寫入行為紀錄};
+  \node[box] (pg) at (11,1.1) {\textbf{PostgreSQL 16}\\16 張關聯式資料表};
+  \node[box] (mg) at (11,-1.1) {\textbf{MongoDB 7}\\查詢、選字與\\審核歷程};
+  \node[box,dashed,minimum height=0.8cm] (an) at (11,-3) {\textbf{資料分析師}\\直接下查詢};
+  \draw[<->] (ime) -- node[above]{JSON} (ime-|api.west);
+  \draw[<->] (web) -- node[above]{JSON} (web-|api.west);
+  \draw[<->] (api.east|-pg) -- node[above]{SQL、交易} (pg);
+  \draw[->] (api.east|-mg) -- node[above]{只新增} (mg);
+  \draw[->,dashed] (an) -- (mg);
+  \draw[->,dashed] (an.east) -- ++(0.45,0) |- (pg.east);
+\end{tikzpicture}
+\caption{輕注音詞庫共享平台的系統架構}\label{fig:arch}
+\end{inline}
+
+查詞、選字與審核歷程放在 MongoDB 的 \code{query_logs}、\code{selection_events} 與 \code{review_history} 三個 collection，因為它們資料量大、只新增不修改，欄位也會隨輸入法改版增加。\code{selection_events} 只記錄被選中的詞條與名次，不記錄整句輸入；文件中的 \code{entry_id} 由後端到 PostgreSQL 確認存在，分析時先在 MongoDB 彙總再到 PostgreSQL 查詢詞條。\code{review_history} 保存每一次審核決定，因為 \code{word_reviews} 只留最後一次。
+
+\subsection{資料建置方式}
+資料分成真實資料與依規則生成的使用者行為，各表筆數與來源如表\ref{tab:data}。
+
+\textbf{真實資料。}（1）新酷音詞庫 \code{tsi.csv}：去掉含非漢字的詞與讀音格式不合的列，修掉讀音多餘的空格，同詞同讀音只留詞頻最高的一筆。（2）FineWeb-2 國語語料統計出的詞組：取兩端都是合格漢字詞的前 200 萬組與其點互資訊，語料次數寫入 \code{words.corpus_count}。（3）教育部《重編國語辭典修訂本》中新酷音沒有收錄的 2 到 4 字詞，依「詞中最罕用的字有多常用」排名取前 20,000 個作為候選新詞。（4）輕注音實際的 10 個版本、發布時間與詞庫調整，另手動整理一批現代新詞（如「國旅券」）。
+
+\textbf{生成資料的原則。}固定亂數種子，只用標準函式庫（\code{data/generate.py}、\code{data/generate_mongo.py}）。
+\begin{itemize}
+  \item 帳號與裝置：5,000 個帳號（20 位編輯，約 1\% 停權、0.5\% 刪除）；7,400 台輸入法裝置約三成匿名，另有 600 台網頁裝置；越接近現在，新帳號與裝置越多。
+  \item 投稿：每台裝置打過的詞數呈對數常態分布，辭典詞依排名以 $1/(\text{排名}+30)$ 的權重抽取（長尾）；打法 65\% 首字、25\% 完整、10\% 混合；依裝置的同步週期分批上傳。
+  \item 審核與投票：熱門的候選詞在各草稿版本期間加入，每天約 90 個冷門詞不收，亂打的詞多數封鎖；投票只發生在待審期間，現代新詞按讚機率 0.92、亂打的詞 0.15。
+  \item 回報：3,000 筆針對原詞庫（依詞頻抽樣），150 筆針對投稿加入的詞；約六成已處理，處理時間平均 48 小時。
+  \item 個人詞依詞頻抽樣並混入現代新詞；12 個詞庫包以正規表示式從真實詞條挑選主題詞（每包最多 500 個）。
+  \item MongoDB：選字紀錄依詞頻抽詞條，名次由同一打法下詞頻更高的詞條數推算，3\% 是詞庫沒有的詞；查詢紀錄依三種查法抽樣。
+\end{itemize}
+
+\textbf{匯入流程}（\code{data/import.sh}）：下載原始資料、清理成 CSV、匯入真實資料，再依時間順序重演平台歷史。重演時每個事件都呼叫與網頁相同的交易函式並傳入發生時間，所以每一筆生成資料在當下都通過 CHECK、外鍵與 trigger。歷史期間是 2026-10-15 到 2026-11-18。
+
+\begin{inline}{table}
+\caption{各資料表（與 collection）的筆數與資料來源}\label{tab:data}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}P{5cm}rP{1.8cm}L@{}}
+\toprule
+資料表 & 筆數 & 類型 & 來源 \\
+\midrule
+\code{word_pairs} & 2,000,000 & 真實 & FineWeb-2 國語語料統計（ODC-By 1.0） \\
+\code{submissions} & 948,689 & 生成 & 依裝置同步週期分批上傳 \\
+\code{personal_words} & 209,937 & 生成 & 讀音取自詞庫 \\
+\code{words} & 167,919 & 真實為主 & 新酷音詞庫與教育部辭典（另有 300 個生成的亂打詞） \\
+\code{lexicon_entries} & 160,808 & 真實為主 & 新酷音 \code{tsi.csv}（LGPL-2.1-or-later）加上重演版本新增的詞條 \\
+\code{votes} & 149,009 & 生成 & 只對待審期間的詞投票 \\
+\code{word_reviews} & 20,340 & 生成 & 待審 16,773、加入 553、不收 2,790、封鎖 224 \\
+\code{subscriptions} & 11,014 & 生成 & \\
+\code{devices} & 8,000 & 生成 & 2,208 台匿名（27.6\%） \\
+\code{users} & 5,000 & 生成 & 其中 20 位為編輯 \\
+\code{pack_entries} & 4,894 & 真實 & 依主題挑選詞條 \\
+\code{reports} & 3,150 & 生成 & 待處理 1,452 \\
+\code{release_changes} & 1,045 & 真實＋生成 & 輕注音實際的詞庫調整與生成的新詞 \\
+\code{packs} & 12 & 整理 & 主題詞庫包 \\
+\code{releases} & 11 & 真實 & 10 個已發布版本（0.1.0--8.0）與草稿 9.0 \\
+\code{sources} & 3 & 真實 & 新酷音、使用者投稿、編輯 \\
+\midrule
+\code{selection_events} & 2,000,000 & 生成 & MongoDB；依詞頻模擬選字 \\
+\code{query_logs} & 50,000 & 生成 & MongoDB \\
+\code{review_history} & 3,567 & 生成 & MongoDB；每一次審核決定 \\
+\bottomrule
+\end{tabularx}
+\end{inline}
+
+\subsection{常用功能與指令}\label{sec:cmd}
+以下是一般使用者與編輯最常用的 8 個功能。清單中的指令與後端或資料庫函式執行的內容相同（常數是示範值），可用 \code{bash docs/report/sql/run.sh} 全部執行一次；寫入類指令在交易中執行後回復。各指令的執行時間見表\ref{tab:time}。
+
+\cmd{功能 1　查詢詞庫（首字注音）}
+使用者輸入每個字的第一個注音，系統回傳符合的上線詞條，依詞頻排序；\code{initials()} 的運算式索引讓 \code{LIKE} 前綴查詢走索引。查詢同時寫一筆紀錄到 MongoDB：\code{db.query_logs.insertOne({user_id, mode, query, result_count, top_entry_ids, ts})}。
+\listing{u1_search.sql}
+
+\cmd{功能 2　分享新詞（輸入法上傳）}
+裝置被登記或更新同步時間；沒看過的詞建立並進入待審；同一打法的投稿只留一筆、次數取最大值，所以重複上傳不會重複計算。被封鎖的詞由 trigger 略過。
+\listing{u2_upload.sql}
+
+\cmd{功能 3　瀏覽待審新詞}
+列出待審詞與裝置數、使用次數、淨票，以及自己投過的票。審完的詞立刻從列表消失。
+\listing{u3_candidates.sql}
+
+\cmd{功能 4　投票、改投與收回}
+複合主鍵保證每人每詞一票；trigger 以 \code{FOR SHARE} 確認詞仍在待審，審核後的詞不能再投。
+\listing{u4_vote.sql}
+
+\cmd{功能 5　同步個人詞}
+裝置取回上次同步後的變更（刪除以狀態標記傳達），再上傳本機的新增或刪除。
+\listing{u5_sync.sql}
+
+\cmd{功能 6　回報錯詞與追蹤結果}
+新增一筆待處理回報；同一人對同一詞條的同類回報尚未處理時，部分唯一索引會拒絕重複。
+\listing{u6_report.sql}
+
+\cmd{功能 7　審核加入新詞（編輯）}
+鎖住草稿版本、確認名額、以版本號確認沒人搶先審核，再建立草稿詞條並寫入變更清單。任何一步失敗整個交易回復。
+\listing{u7_approve.sql}
+
+\cmd{功能 8　發布版本（編輯）}
+依變更清單讓新詞上線、停用詞條、調整詞頻，最後把版本標為已發布。發布後使用者就查得到新詞。
+\listing{u8_publish.sql}
+
+\subsection{資料分析指令}
+以下 6 項分析供資料分析師與編輯做營運決策，第 4、5、6 項合併 MongoDB 的資料。結果取自備份還原後的資料；使用者行為是生成資料，結果用來展示分析方法，不代表真實使用者。
+
+\cmd{分析 1　很多裝置在用、卻等很久還沒審的詞（先審哪些詞）}
+100 台以上裝置使用、第一次出現超過 7 天仍待審。結果：國旅券（1,904 台、等 16 天）與普發（1,697 台、23 天）遠高於第三名的 271 台，應最先審核。
+\listing{a1_backlog.sql}
+
+\cmd{分析 2　使用次數與票數落差大的詞（找灌票或常打錯的詞）}
+把使用次數與淨票各換成百分位再相減。結果：「不朝」用了 365 次但淨票 $-3$，可能是常被打錯的詞；票多但少用的詞只有 3 到 4 票，看不出灌票。
+\listing{a2_gap.sql}
+
+\cmd{分析 3　各來源被回報的比例與類型（哪個來源要優先整理）}
+結果：使用者投稿加入的詞每千筆 271 筆回報（不是詞占 48\%），是新酷音 18.7 筆的約 14 倍；這個差距來自生成規則。
+\listing{a3_sources.sql}
+
+\cmd{分析 4　從第一次投稿到審核完成的天數（審核人力夠不夠）}
+先在 MongoDB 取每個詞第一次決定，再到 PostgreSQL 查第一次投稿時間，在後端相減。結果（中位數）：加入 14.4 天、不收 0.5 天、封鎖 1.9 天，值得收錄的詞等最久。
+\listing{a4_review_time.js}
+\listing{a4_review_time.sql}
+
+\cmd{分析 5　常在第 5 名之後才被選中的詞條（哪些詞頻該調高）}
+MongoDB 彙總 200 萬筆選字紀錄，再查詞條。結果：「一直」「之一」「植物」「十五」100\% 在第 5 名之後（平均第 7 到 23 名），同音詞多、可考慮調高詞頻。
+\listing{a5_late_picks.js}
+\listing{a5_late_picks.sql}
+
+\cmd{分析 6　各版新詞發布後被選用的次數（審核標準放寬或收緊）}
+結果：8.0 的 200 個新詞共被選 7,415 次（每詞 37 次），較早發布的版本每詞約 63 到 77 次；每個詞都有人用。8.0 較低與發布最晚有關。
+\listing{a6_adoption.sql}
+\listing{a6_adoption.js}
+
+\subsection{查詢優化與索引}\label{sec:opt}
+表\ref{tab:time} 是上述指令的執行時間（各跑 5 次取中位數；Windows 11 上的 Docker Desktop）。
+
+\begin{inline}{table}
+\caption{各指令的執行時間（毫秒）}\label{tab:time}
+\footnotesize
+\begin{tabular}{@{}lr@{\qquad\quad}lr@{\qquad\quad}lr@{}}
+\toprule
+指令 & 時間 & 指令 & 時間 & 指令 & 時間 \\
+\midrule
+功能 1 查詢詞庫 & 7.7 & 功能 6 回報 & 6.1 & 分析 3 來源 & 222 \\
+功能 2 分享新詞 & 8.8 & 功能 7 審核加入 & 11.4 & 分析 4（MongoDB＋SQL） & 30＋99 \\
+功能 3 待審列表 & 21.4 & 功能 8 發布 & 27.4 & 分析 5（MongoDB＋SQL） & 3,603＋33 \\
+功能 4 投票 & 5.8 & 分析 1 積壓 & 41.4 & 分析 6（SQL＋MongoDB） & 4.9＋34 \\
+功能 5 同步 & 9.3 & 分析 2 落差 & 235 & & \\
+\bottomrule
+\end{tabular}
+\end{inline}
+
+表中是優化後的結果；以下各表分批量測，同一指令的數字有小幅差異。優化前最複雜、最慢的三個指令與處理方式如下。
+
+\subsubsection{待審列表（功能 3）}
+這是系統最常開啟、原本最慢的 SQL，要合併約 95 萬筆投稿與 15 萬票。比較三種寫法（表\ref{tab:candidates}）：寫法 A 直接 JOIN 再分組，票數會把投稿列數乘開，又慢又算錯；寫法 B 各自彙總再 JOIN，正確但每次重算全部投稿；寫法 C（目前採用，功能 3 的指令）把投稿統計存成 materialized view。
+\cmd{寫法 A}
+\listing{opt_candidates_a.sql}
+\cmd{寫法 B}
+\listing{opt_candidates_b.sql}
+\cmd{寫法 C 使用的 materialized view}
+\listing{opt_view.sql}
+
+\begin{inline}{table}
+\caption{待審列表第一頁的三種寫法（毫秒）}\label{tab:candidates}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}P{5.2cm}rL@{}}
+\toprule
+寫法 & 毫秒 & 說明 \\
+\midrule
+A. 全部 JOIN 再 \code{GROUP BY} & 4,760 & 結果錯誤：國旅券使用次數應為 27,097，A 算出 21,216,951 \\
+B. 各自彙總後再 JOIN & 1,988 & 正確 \\
+C. materialized view，狀態與票數即時查 & 8.8 & 快 200 倍以上；背景每 10 分鐘重算一次（約 2.6 秒，不擋讀取） \\
+\bottomrule
+\end{tabularx}
+\end{inline}
+
+\subsubsection{分析 1：最慢的分析 SQL}
+原本的寫法對所有待審詞的投稿做 \code{count(DISTINCT)}：
+\listing{opt_backlog_before.sql}
+我們試了兩種改法（表\ref{tab:slow}）。覆蓋索引 \code{submissions (word_id) INCLUDE (device_id, use_count, first_seen)} 幾乎沒有幫助，因為時間花在排序與去重而不是讀表；改成先用 \code{candidate_stats} 篩出 100 台以上的詞，再用 \code{LATERAL} 回查這些詞的第一次投稿時間，快約 18 倍，20 筆結果與原寫法完全相同。系統採用後者。
+
+\subsubsection{分析 5：最耗時的指令}
+MongoDB 要彙總 200 萬筆文件，是所有指令中最久的。彙總只用到 \code{entry_id} 與 \code{rank}，因此建立覆蓋索引並以 \code{hint} 指定，只讀索引、不讀文件，快約 3 倍。另外試了事先彙總到另一個 collection，查詢降到毫秒級，但要維護重建工作（約 8 秒）；這項分析很少執行，所以只採用覆蓋索引。
+\begin{Verbatim}
+db.selection_events.createIndex({ entry_id: 1, rank: 1 }, { name: "entry_rank" })
+\end{Verbatim}
+
+\begin{inline}{table}
+\caption{最慢指令的優化前後（毫秒）}\label{tab:slow}
+\footnotesize
+\begin{tabular}{@{}llr@{}}
+\toprule
+指令 & 做法 & 毫秒 \\
+\midrule
+分析 1 & 原寫法：JOIN 後分組 & 645 \\
+分析 1 & 原寫法＋覆蓋索引 & 623 \\
+分析 1 & 先查 \code{candidate_stats} 再回查（採用） & 35 \\
+\midrule
+分析 5 & 原本：只有 \code{(entry_id, ts)} 索引 & 11,209 \\
+分析 5 & 覆蓋索引 \code{(entry_id, rank)}（採用） & 3,676 \\
+分析 5 & 事先彙總後查詢（重建 8,328） & 33 \\
+\bottomrule
+\end{tabular}
+\end{inline}
+
+\subsubsection{索引與效果}
+除了主鍵與 UNIQUE 自動建立的索引，另外建立以下索引：
+\listing{indexes.sql}
+\listing{indexes.js}
+首字注音的運算式索引兼顧正規化與效能：\code{initials()} 宣告為 IMMUTABLE 後，\code{LIKE} 前綴查詢就能使用索引，不必把首字注音存成欄位。\code{text_pattern_ops} 讓非 C 排序規則下的前綴比對能用 B-tree。表\ref{tab:explain} 是同一句查詢在有索引與暫時移除索引時的 \code{EXPLAIN ANALYZE} 時間（\code{bench/indexes.sql}）。
+\begin{inline}{table}
+\caption{有無索引的執行時間（中位數，毫秒）}\label{tab:explain}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}LP{6.2cm}rr@{}}
+\toprule
+查詢 & 索引 & 有索引 & 沒有索引 \\
+\midrule
+首字注音「ㄍㄌㄑ」 & \code{initials(bopomofo)} 運算式索引 & 0.156 & 354.555 \\
+完整注音前綴 & \code{bopomofo text_pattern_ops} & 0.041 & 16.017 \\
+詞的一部分「旅行社」 & trigram GIN & 0.010 & 16.018 \\
+詞的一部分「旅」 & trigram GIN & 16.124 & 16.932 \\
+某詞後面常接的詞（200 萬筆） & \code{word_pairs} 主鍵 & 0.040 & 78.685 \\
+某詞前面常接的詞（200 萬筆） & \code{word_pairs (next_word_id)} & 0.061 & 83.606 \\
+一個詞的各種打法 & \code{submissions (word_id)} & 4.659 & 58.188 \\
+一個詞的票數 & \code{votes (word_id)} & 0.740 & 12.940 \\
+同步個人詞 & \code{personal_words (user_id, updated_at)} & 0.100 & 0.106 \\
+待審列表第一頁 & \code{candidate_stats} 排序索引 & 1.642 & 22.295 \\
+\bottomrule
+\end{tabularx}
+\end{inline}
+
+注音查詢與 \code{word_pairs} 的查詢從循序掃描變成索引掃描，差距最大。單一漢字拆不出三字組，trigram 索引幫不上，兩種情況都是循序掃描。同步個人詞在沒有專用索引時仍可用主鍵（開頭是 \code{user_id}），所以幾乎沒有差距。絕對時間會隨電腦負載變動，比較時應看比例與執行計畫。
+
+\subsection{交易管理與併行控制}\label{sec:tx}
+預設隔離等級為 READ COMMITTED；會被多人同時修改的地方另外處理，如表\ref{tab:concurrency}。
+
+\begin{inline}{table}
+\caption{會發生併行衝突的操作與處理方式}\label{tab:concurrency}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}P{5.2cm}P{3.8cm}L@{}}
+\toprule
+情況 & 可能的錯誤 & 處理方式 \\
+\midrule
+兩位編輯同時把詞加入只剩 1 個名額的版本 & 超過名額（類似訂票超賣） & 悲觀鎖：\code{SELECT ... FOR UPDATE} 鎖住草稿版本 \\
+兩位編輯同時審核同一個詞 & 後送出的決定覆蓋先送出的 & 樂觀鎖：比對 \code{row_version} \\
+加入新詞的多個步驟 & 只完成一部分，資料不一致 & 放在同一個交易中，失敗就全部回復 \\
+多台裝置同時上傳同一個詞、多人同時投票 & 撞唯一鍵、遺失更新 & \code{INSERT ... ON CONFLICT} 在資料庫內合併 \\
+發布版本時有人正在加入新詞 & 新詞被算進已發布的版本 & 與加入新詞取得同一把草稿版本的鎖 \\
+投票時詞正在被審核 & 審完後又多一票 & 投票 trigger 以 \code{FOR SHARE} 鎖住審核紀錄 \\
+上傳個人詞時帳號被刪除 & 已刪除帳號又出現個人詞 & 上傳交易以 \code{FOR SHARE} 鎖住帳號 \\
+兩位編輯同時停權對方或刪除帳號 & 系統沒有任何編輯 & 依 \code{user_id} 順序鎖住在職編輯後再檢查 \\
+個人詞同步時有其他裝置正在修改 & 某筆變更被漏掉 & 下次起始時間往前取 60 秒，裝置端以主鍵去除重複 \\
+\bottomrule
+\end{tabularx}
+\end{inline}
+
+\textbf{新詞名額（悲觀鎖）。}若草稿版本只剩 1 個名額，兩個交易都數出「已用 199 個」再寫入就會超額。因此加入新詞（功能 7）的交易一開始先以 \code{FOR UPDATE} 鎖住草稿版本再數名額；後到的編輯在第 1 步等待，前一個交易結束後才讀到最新名額。發布、撤回與修改詞條的函式都取同一把鎖，並依「版本 $\to$ 審核紀錄或詞條」的順序上鎖，因此不會死結；\code{release_changes} 上的 trigger 再檢查一次名額。
+
+\textbf{同時審核（樂觀鎖）。}審核台顯示詞時記下 \code{row_version}，送出決定時以它為更新條件；更新 0 筆表示別人已先處理，整個交易回復並請編輯重新整理（規則 R12）。修改詞條與撤回變更同樣比對詞條的 \code{row_version}。選擇樂觀鎖是因為審核畫面可能停很久，不適合一直持有鎖。
+
+表\ref{tab:load} 是透過網頁 API 同時送出請求的測試結果（\code{bench/concurrency.mjs}）。展示時開兩個網頁前端連同一後端，示範搶最後一個名額與同時審核。
+
+\begin{inline}{table}
+\caption{併行測試結果}\label{tab:load}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}P{7cm}L@{}}
+\toprule
+測試 & 結果 \\
+\midrule
+100 個「加入」搶最後一個名額 & 1 個成功、99 個收到名額不夠；名額 200/200 \\
+20 個決定同時送給同一個詞 & 1 個生效、19 個收到已被處理；\code{row_version} 只加 1 \\
+100 人同時投同一個詞 & 淨票剛好多 100 \\
+100 台裝置同時上傳同一個新詞 & 全部成功；詞與審核紀錄各 1 筆、投稿 100 筆 \\
+\bottomrule
+\end{tabularx}
+\end{inline}
+
+\subsection{系統畫面與測試}
+圖\ref{fig:ui} 是編輯的審核台與版本頁。測試包含 47 項資料庫規則檢查與兩位編輯搶名額的併行測試（\code{bash tests/run.sh}），效能與併行量測以 \code{bash bench/run.sh} 重現；安裝步驟與教學見 GitHub 的 README。
+
+\begin{inline}{figure}
+  \fbox{\includegraphics[width=0.485\linewidth]{../images/review.png}}\hfill
+  \fbox{\includegraphics[width=0.485\linewidth]{../images/releases.png}}
+  \caption{審核台（左，系統依使用者打法建議讀音）與版本變更清單（右）}\label{fig:ui}
+\end{inline}
+
+\subsection{與計劃書的差異與已知限制}
+{\small
+\begin{itemize}
+  \item 草稿版本同時只有一個（原為多個），詞條增加 \code{staged} 狀態；草稿裡的任何變更發布前可撤回，只能刪除空的草稿。
+  \item 投稿次數取看過的最大值（輸入法上傳累計總數）；\code{candidate_stats} 每 10 分鐘更新、票數即時算；MongoDB 增加 \code{review_history}，分析 4 改用它。
+  \item 資料來源為 3 種（FineWeb-2 只用於詞組與語料次數）；版本重演到 8.0，草稿為 9.0；\code{release_changes} 1,045 筆、\code{pack_entries} 4,894 筆少於預估。
+  \item 部署由 Vercel 與 Neon 改為 Docker Compose；沒有批次加入功能。
+  \item 限制：輸入法端尚未呼叫個人詞、詞庫包、選字紀錄與詞庫更新 API；發布停用後同一讀音不能重新啟用；\code{/api/selections} 不需登入，只有流量限制。
+\end{itemize}}
+
+\section{分工資訊與專案心得}
+\subsection{分工}
+\begin{inline}{table}
+\caption{組員分工}\label{tab:work}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}P{3cm}L@{}}
+\toprule
+組員 & 負責項目 \\
+\midrule
+闕以諾 & 【待填】 \\
+顧懷允 & 【待填】 \\
+周緯倫 & 【待填】 \\
+劉威廷 & 【待填】 \\
+\bottomrule
+\end{tabularx}
+\end{inline}
+
+\subsection{專案心得}
+\cmd{闕以諾}
+【請本人撰寫：學到的東西、遇到的困難、其他想說的話】
+\cmd{顧懷允}
+【請本人撰寫：學到的東西、遇到的困難、其他想說的話】
+\cmd{周緯倫}
+【請本人撰寫：學到的東西、遇到的困難、其他想說的話】
+\cmd{劉威廷}
+【請本人撰寫：學到的東西、遇到的困難、其他想說的話】
+
+% ==================== 附錄 ====================
+\appendix
+\section{資料字典}\label{app:dict}
+16 張資料表的欄位資訊如表\ref{tab:dict}，每張表下方的灰字為跨欄位的 CHECK、UNIQUE 與需要查詢其他表的 trigger。共同原則如下，表中不再重複：
+\begin{itemize}
+  \item \textbf{型別與預設值：}代號為自動編號，裝置碼為 uuid；時間欄位皆為 timestamptz，除 \code{decided_at}、\code{handled_at}、\code{published_at} 外預設 \code{now()}。
+  \item \textbf{鍵與空值：}底線為主鍵，FK 標示被參照的表；未註明可為 Null 的欄位皆為 Not Null。狀態欄位以 \code{CHECK (... IN (...))} 限制值域。
+  \item \textbf{Referential triggers：}外鍵的 On Update 與 On Delete 皆為 No Action，只有表中標示的兩個例外為 Cascade。
+\end{itemize}
+
+\newcommand{\tablehead}[2]{\multicolumn{4}{@{}l}{\code{#1}（#2）}\\*}
+\newcommand{\rules}[1]{\multicolumn{4}{@{}P{\dimexpr\linewidth-2\tabcolsep\relax}}{\scriptsize\color{gray}#1}\\}
+{\footnotesize\renewcommand{\arraystretch}{1.0}
+\begin{longtable}{@{}P{3.2cm}P{3.1cm}P{2.8cm}P{7.1cm}@{}}
+\caption{16 張資料表的資料字典}\label{tab:dict}\\
+\toprule
+Column Name & Meaning & Data Type & Key、Constraint 與 Domain \\
+\midrule
+\endfirsthead
+\toprule
+Column Name & Meaning & Data Type & Key、Constraint 與 Domain \\
+\midrule
+\endhead
+\bottomrule
+\endlastfoot
+\tablehead{users}{使用者}
+\pk{user_id} & 使用者代號 & bigint & \\
+\code{email} & 登入帳號 & varchar(254) & Unique，全部小寫；已刪除的帳號可為 Null \\
+\code{password_hash} & 雜湊後的密碼 & text & scrypt 雜湊 \\
+\code{display_name} & 顯示名稱 & varchar(30) & 1--30 字；已刪除的帳號可為 Null \\
+\code{role} & 角色 & varchar(10) & \{user, editor\}，預設 user \\
+\code{status} & 帳號狀態 & varchar(10) & \{active, suspended, deleted\}，預設 active \\
+\code{created_at} & 註冊時間 & timestamptz & \\
+\rules{CHECK：status 不是 deleted 時，email 與 display\_name 皆不可為 Null（規則 R1）}
+\midrule
+\tablehead{devices}{裝置}
+\pk{device_id} & 裝置碼 & uuid & 由輸入法產生 \\
+\code{user_id} & 綁定的帳號 & bigint & FK: users；Null 表示匿名裝置 \\
+\code{platform} & 平台 & varchar(10) & \{macos, windows, web\} \\
+\code{app_version} & 輸入法版本 & varchar(20) & 只有 web 可為 Null \\
+\code{first_seen} & 第一次連線時間 & timestamptz & \\
+\code{last_synced_at} & 最後同步時間 & timestamptz & 不早於 first\_seen \\
+\rules{部分 Unique (user\_id) WHERE platform = 'web'}
+\midrule
+\tablehead{sources}{資料來源}
+\pk{source_id} & 來源代號 & smallint & \\
+\code{name} & 來源名稱 & varchar(50) & Unique \\
+\code{license} & 授權條款 & varchar(50) & 可為 Null \\
+\code{url} & 出處網址 & text & 可為 Null \\
+\code{version} & 來源版本 & varchar(20) & 可為 Null \\
+\midrule
+\tablehead{words}{詞}
+\pk{word_id} & 詞代號 & bigint & \\
+\code{text} & 詞的字串 & han\_text & Unique；1--20 個漢字（規則 R4） \\
+\code{corpus_count} & 語料出現次數 & bigint & $\ge 0$，預設 0 \\
+\midrule
+\tablehead{lexicon_entries}{正式詞條}
+\pk{entry_id} & 詞條代號 & bigint & \\
+\code{word_id} & 詞 & bigint & FK: words \\
+\code{bopomofo} & 完整讀音 & bopomofo\_text & 注音符號、聲調與空格，最長 100 \\
+\code{frequency} & 詞頻 & integer & $\ge 0$ \\
+\code{source_id} & 資料來源 & smallint & FK: sources \\
+\code{status} & 詞條狀態 & varchar(10) & \{staged, active, retired\}，預設 staged \\
+\code{updated_by} & 最後修改的編輯 & bigint & FK: users；Null 表示未經編輯修改 \\
+\code{updated_at} & 最後修改時間 & timestamptz & \\
+\code{row_version} & 樂觀鎖版本號 & integer & 預設 1，每次修改加 1 \\
+\rules{Unique (word\_id, bopomofo)（規則 R13）；Trigger：詞與讀音不可修改；狀態只能 staged → active → retired；只能刪除 staged；換修改者時必須是編輯}
+\midrule
+\tablehead{word_pairs}{詞組統計}
+\pk{word_id} & 前詞 & bigint & FK: words \\
+\pk{next_word_id} & 後詞 & bigint & FK: words \\
+\code{pmi} & 點互資訊 & numeric(3,1) & $-99.9$ 到 $99.9$ \\
+\midrule
+\tablehead{submissions}{新詞投稿}
+\pk{device_id} & 上傳的裝置 & uuid & FK: devices \\
+\pk{word_id} & 投稿的詞 & bigint & FK: words \\
+\pk{typed} & 使用者打的注音 & varchar(60) & 1--60 個注音符號，可只有首字 \\
+\code{use_count} & 累計選用次數 & integer & 1--1,000,000 \\
+\code{first_seen} & 第一次上傳時間 & timestamptz & \\
+\code{last_seen} & 最後一次上傳時間 & timestamptz & 不早於 first\_seen \\
+\rules{Trigger：審核狀態為 blocked 的詞不接受新增（規則 R6）}
+\midrule
+\tablehead{votes}{投票}
+\pk{user_id} & 投票者 & bigint & FK: users \\
+\pk{word_id} & 被投票的詞 & bigint & FK: words \\
+\code{value} & 票 & smallint & \{1, $-1$\} \\
+\code{voted_at} & 投票時間 & timestamptz & \\
+\rules{Trigger：只能對審核狀態為 pending 的詞投票、改票或收回（規則 R8）}
+\midrule
+\tablehead{word_reviews}{新詞審核}
+\pk{word_id} & 被審核的詞 & bigint & FK: words \\
+\code{status} & 審核狀態 & varchar(10) & \{pending, approved, rejected, blocked\}，預設 pending \\
+\code{reviewer_id} & 做出決定的編輯 & bigint & FK: users；待審時為 Null \\
+\code{decided_at} & 決定時間 & timestamptz & 待審時為 Null \\
+\code{row_version} & 樂觀鎖版本號 & integer & 預設 1，每次修改加 1 \\
+\rules{CHECK：pending 時 reviewer\_id 與 decided\_at 皆為 Null，否則皆不可為 Null；Trigger：限制狀態轉換，approved 只在詞條未發布時能回到 pending；reviewer\_id 必須是編輯（規則 R9）}
+\midrule
+\tablehead{personal_words}{個人詞}
+\pk{user_id} & 使用者 & bigint & FK: users \\
+\pk{word_id} & 詞 & bigint & FK: words \\
+\pk{bopomofo} & 讀音 & bopomofo\_text & 注音符號、聲調與空格 \\
+\code{status} & 狀態 & varchar(10) & \{active, deleted\}，預設 active \\
+\code{updated_at} & 最後變動時間 & timestamptz & 裝置依此取回變更 \\
+\rules{Trigger：不可刪除，只能改狀態（規則 R19）}
+\midrule
+\tablehead{packs}{主題詞庫包}
+\pk{pack_id} & 詞庫包代號 & bigint & \\
+\code{name} & 名稱 & varchar(30) & Unique \\
+\code{description} & 說明 & varchar(200) & 可為 Null \\
+\code{owner_id} & 建立的編輯 & bigint & FK: users \\
+\code{status} & 上架狀態 & varchar(10) & \{draft, published, archived\}，預設 draft \\
+\code{created_at} & 建立時間 & timestamptz & \\
+\rules{Trigger：建立或換建立者時 owner\_id 必須是編輯；狀態只能 draft $\to$ published $\rightleftarrows$ archived；只能刪除草稿}
+\midrule
+\tablehead{pack_entries}{詞庫包內容}
+\pk{pack_id} & 詞庫包 & bigint & FK: packs，On Delete Cascade \\
+\pk{entry_id} & 詞條 & bigint & FK: lexicon\_entries \\
+\rules{Trigger：只能放入 status 為 active 的詞條（規則 R21）}
+\midrule
+\tablehead{subscriptions}{詞庫包訂閱}
+\pk{user_id} & 訂閱者 & bigint & FK: users \\
+\pk{pack_id} & 詞庫包 & bigint & FK: packs \\
+\code{status} & 訂閱狀態 & varchar(10) & \{active, cancelled\}，預設 active \\
+\code{subscribed_at} & 最近一次訂閱時間 & timestamptz & \\
+\rules{Trigger：只能訂閱 status 為 published 的詞庫包（規則 R20）}
+\midrule
+\tablehead{reports}{錯詞回報}
+\pk{report_id} & 回報代號 & bigint & \\
+\code{user_id} & 回報者 & bigint & FK: users \\
+\code{entry_id} & 被回報的詞條 & bigint & FK: lexicon\_entries \\
+\code{kind} & 回報類型 & varchar(15) & \{wrong\_reading, not\_word, offensive\} \\
+\code{note} & 補充說明 & varchar(200) & 可為 Null \\
+\code{status} & 處理狀態 & varchar(10) & \{open, resolved, dismissed\}，預設 open \\
+\code{handler_id} & 處理的編輯 & bigint & FK: users；待處理時為 Null \\
+\code{created_at} & 回報時間 & timestamptz & \\
+\code{handled_at} & 處理完成時間 & timestamptz & 待處理時為 Null；不早於 created\_at \\
+\rules{CHECK：open 時 handler\_id 與 handled\_at 皆為 Null，否則皆不可為 Null（規則 R17）；部分 Unique (user\_id, entry\_id, kind) WHERE status = 'open'（規則 R18）；Trigger：只能回報上線詞條，處理完不可再改，handler\_id 必須是編輯}
+\midrule
+\tablehead{releases}{詞庫版本}
+\pk{release_id} & 版本代號 & bigint & \\
+\code{version} & 版本號 & varchar(10) & Unique；數字與小數點，例：9.0 \\
+\code{status} & 版本狀態 & varchar(10) & \{draft, published\}，預設 draft \\
+\code{max_new_words} & 新增詞條名額 & integer & $> 0$，預設 200 \\
+\code{created_by} & 建立的編輯 & bigint & FK: users \\
+\code{published_at} & 發布時間 & timestamptz & 草稿時為 Null \\
+\code{note} & 版本說明 & varchar(500) & 可為 Null \\
+\rules{CHECK：published 時 published\_at 不可為 Null，draft 時必須為 Null；部分 Unique：同時只有一個草稿；Trigger：新版本號須大於現有版本；已發布的不可修改或刪除；只能刪除空的草稿（規則 R15）}
+\midrule
+\tablehead{release_changes}{版本變更清單}
+\pk{release_id} & 版本 & bigint & FK: releases，On Delete Cascade \\
+\pk{entry_id} & 被變更的詞條 & bigint & FK: lexicon\_entries \\
+\code{action} & 變更類型 & varchar(10) & \{add, remove, reweight\} \\
+\code{old_frequency} & 變更前詞頻 & integer & $\ge 0$；add 時為 Null \\
+\code{new_frequency} & 變更後詞頻 & integer & $\ge 0$；remove 時為 Null \\
+\rules{CHECK：add 只有 new\_frequency；remove 只有 old\_frequency；reweight 兩者皆有且不相等；Trigger：所屬版本必須是 draft、不可改掛到別的版本或詞條、add 不得超過名額（規則 R11）}
+\end{longtable}}
+
+\section{操作規則}\label{app:rules}
+系統功能須遵守下列規則，括號標示由哪種機制保證。
+\newcommand{\by}[1]{{\small\color{gray}〔#1〕}}
+\small\begin{description}[font=\bfseries,leftmargin=2.8em,labelwidth=2.4em]
+  \item[R1] email 不分大小寫且不重複；顯示名稱 1 到 30 字；角色只有一般使用者與編輯。\by{UNIQUE、CHECK}
+  \item[R2] 停權或已刪除的帳號不能登入、投票與回報；停權帳號的票不計入排序。\by{應用程式、查詢條件}
+  \item[R3] 一台裝置同時最多綁一個帳號；未綁定的裝置可投稿，不能投票或回報。\by{FK 可為 NULL}
+  \item[R4] 詞為 1 到 20 個漢字，不含英數與符號；同一詞只存一次。\by{domain、UNIQUE}
+  \item[R5] 同一裝置以同一注音打出同一詞只記一筆；注音為 1 到 60 個注音符號。\by{複合 PK、UPSERT}
+  \item[R6] 被封鎖的詞不再接受投稿與投票；已收錄的詞不出現在待審列表。\by{trigger、查詢條件}
+  \item[R7] 只有登入者能投票；每人每詞一票，值為 $+1$ 或 $-1$，可改投或收回。\by{複合 PK、CHECK}
+  \item[R8] 只能對待審中的詞投票。\by{trigger}
+  \item[R9] 審核狀態只有待審、加入、不收、封鎖；不收可重審，封鎖可解除；加入在詞條發布後不可改變。\by{CHECK、trigger}
+  \item[R10] 加入時，更新審核狀態、建立詞條、寫入變更清單須在同一交易完成。\by{交易}
+  \item[R11] 每個版本新增的詞條數不得超過名額。\by{交易＋列鎖、trigger}
+  \item[R12] 兩位編輯同時審核同一詞時，只有先送出的決定生效。\by{樂觀鎖}
+  \item[R13] 同一詞的同一讀音只有一筆詞條；詞頻不為負；發布過的詞條只停用不刪除。\by{UNIQUE、CHECK、trigger}
+  \item[R14] 修改正式詞庫都要寫入草稿版本的變更清單；同一詞條在同一版只有一筆。\by{複合 PK、交易}
+  \item[R15] 版本號不重複；依序發布；已發布的版本與變更清單不可修改。\by{UNIQUE、部分 UNIQUE 索引、trigger}
+  \item[R16] 回報只能針對上線中的詞條，類型只有三種；說明不超過 200 字。\by{FK、CHECK、trigger}
+  \item[R17] 回報只能由待處理變成已處理或已駁回，且須記錄處理者與時間。\by{CHECK、trigger}
+  \item[R18] 同一人對同一詞條的同類回報，同時最多一筆待處理。\by{部分 UNIQUE 索引}
+  \item[R19] 個人詞以「使用者、詞、讀音」為單位不重複；刪除只做標記。\by{複合 PK、trigger}
+  \item[R20] 詞庫包名稱不重複；只能訂閱上架中的詞庫包；每人每包只有一筆訂閱紀錄。\by{UNIQUE、複合 PK、trigger}
+  \item[R21] 詞庫包只能放入上線中的詞條。\by{trigger、查詢條件}
+\end{description}
+另外加上一條系統層的保護：停權與刪除帳號時鎖住所有在職編輯，確保至少留下一位編輯。
+
+\end{document}

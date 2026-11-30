@@ -24,16 +24,18 @@ analytics.get('/analytics/overview', handle(async (req, res) => {
  * 1. 很多裝置在用、卻等很久還沒審的詞（PostgreSQL）
  * 編輯的待辦：已經有 100 台以上裝置在用，第一次出現超過 7 天還在待審。
  */
+// 裝置數與次數取事先算好的 candidate_stats，只回頭查符合門檻的詞的第一次投稿時間；
+// 直接彙總 95 萬筆投稿的寫法慢十幾倍（bench/slowest.sql）。
 analytics.get('/analytics/backlog', handle(async (req, res) => {
   res.json({ rows: await query(`
-    SELECT w.text, count(DISTINCT s.device_id) AS devices, sum(s.use_count) AS uses,
-           min(s.first_seen) AS first_seen,
-           extract(day FROM ${LATEST} - min(s.first_seen))::int AS waiting_days
-      FROM word_reviews r JOIN words w USING (word_id) JOIN submissions s USING (word_id)
-     WHERE r.status = 'pending'
-     GROUP BY w.word_id
-    HAVING count(DISTINCT s.device_id) >= 100 AND min(s.first_seen) < ${LATEST} - interval '7 days'
-     ORDER BY devices DESC
+    SELECT w.text, c.devices, c.uses, f.first_seen,
+           extract(day FROM ${LATEST} - f.first_seen)::int AS waiting_days
+      FROM candidate_stats c
+      JOIN word_reviews r USING (word_id)
+      JOIN words w USING (word_id)
+     CROSS JOIN LATERAL (SELECT min(first_seen) AS first_seen FROM submissions s WHERE s.word_id = c.word_id) f
+     WHERE r.status = 'pending' AND c.devices >= 100 AND f.first_seen < ${LATEST} - interval '7 days'
+     ORDER BY c.devices DESC
      LIMIT 20`) });
 }));
 
@@ -127,7 +129,11 @@ analytics.get('/analytics/review-time', handle(async (req, res) => {
  * 單字的同音字本來就多，只看兩個字以上的詞。
  */
 analytics.get('/analytics/late-picks', handle(async (req, res) => {
-  const stats = await (await mongo()).collection('selection_events').aggregate([
+  const events = (await mongo()).collection('selection_events');
+  // 覆蓋索引：彙總只需要 entry_id 與 rank，只讀索引、不讀 200 萬筆文件（bench/slowest.js，快約 3.6 倍）。
+  // 索引已經存在時 createIndex 不做事；舊的資料庫第一次打開這項分析時建立。
+  await events.createIndex({ entry_id: 1, rank: 1 }, { name: 'entry_rank' });
+  const stats = await events.aggregate([
     { $match: { entry_id: { $ne: null } } },
     { $group: { _id: '$entry_id', picks: { $sum: 1 }, late: { $sum: { $cond: [{ $gt: ['$rank', 5] }, 1, 0] } },
                 avg_rank: { $avg: '$rank' } } },
@@ -135,7 +141,7 @@ analytics.get('/analytics/late-picks', handle(async (req, res) => {
     { $set: { late_ratio: { $divide: ['$late', '$picks'] } } },
     { $sort: { late_ratio: -1, picks: -1 } },
     { $limit: 2000 },
-  ], { allowDiskUse: true }).toArray();
+  ], { allowDiskUse: true, hint: 'entry_rank' }).toArray();
   const entries = await query(
     `SELECT e.entry_id, w.text, e.bopomofo, e.frequency, e.status, e.row_version
        FROM lexicon_entries e JOIN words w USING (word_id)

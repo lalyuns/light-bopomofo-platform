@@ -6,3 +6,5 @@
 *.mjs  text eol=lf
 *.tsv  text eol=lf
 backup/* binary
+*.pdf  binary
+*.png  binary
