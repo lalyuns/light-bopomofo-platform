@@ -1,3 +1,4 @@
+% !TEX program = xelatex
 % 期末專案書面報告，版型沿用期末專案計劃書。
 % 編譯：在 docs/report/ 執行  latexmk -xelatex report.tex
 \documentclass[10pt,a4paper]{article}
@@ -20,7 +21,9 @@
 % ---------- 字型：中文標楷體，英數用 Latin Modern ----------
 \IfFontExistsTF{DFKai-SB}
   {\newcommand{\kaifont}{DFKai-SB}}   % Windows 的標楷體
-  {\newcommand{\kaifont}{BiauKai}}    % macOS 的標楷體
+  {\IfFontExistsTF{BiauKai}
+    {\newcommand{\kaifont}{BiauKai}}      % 舊版 macOS 的標楷體
+    {\newcommand{\kaifont}{BiauKaiTC}}}   % 新版 macOS 的標楷體-繁
 \setCJKmainfont[AutoFakeBold=2.5]{\kaifont}
 \setCJKsansfont[AutoFakeBold=2.5]{\kaifont}
 \setCJKmonofont[AutoFakeBold=2.5]{\kaifont}
