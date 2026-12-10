@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@types/react": "^19.3.3",
+    "playwright": "1.49.1",
     "typescript": "^5.9.3"
   }
 }

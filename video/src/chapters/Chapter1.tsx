@@ -89,7 +89,7 @@ const NotFound = () => {
       <div style={{position: 'absolute', left: 140, top: 320, width: 760, height: 150, border: `4px solid ${C.fg}`, borderRadius: 10, display: 'flex', alignItems: 'center', padding: '0 44px', font: `700 88px ${F.body}`, letterSpacing: '0.08em'}}>
         {typed}<span style={{width: 5, height: 88, background: C.fg, marginLeft: 6, opacity: Math.floor(f / 15) % 2 ? 0 : 1}} />
       </div>
-      {[['過濾器', at('1-4', '過濾器')], ['管理權', at('1-4', '管理權')]].map(([w, t], i) => (
+      {[['貢寮區', at('1-4', '貢寮區')], ['過濾器', at('1-4', '過濾器')]].map(([w, t], i) => (
         <Rise key={w} on={t as number} style={{position: 'absolute', left: 184, top: 510 + i * 110, font: `500 64px/1.4 ${F.body}`}}>
           <span style={{...num(48), color: C.muted, marginRight: 40}}>{i + 1}</span>{w}
         </Rise>
