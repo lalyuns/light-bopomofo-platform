@@ -1,6 +1,7 @@
 % !TEX program = xelatex
 % 期末專案書面報告，版型沿用期末專案計劃書。
 % 編譯：在 docs/report/ 執行  latexmk -xelatex report.tex
+% 沒有安裝 perl（latexmk 需要）時，改執行兩次  xelatex report.tex
 \documentclass[10pt,a4paper]{article}
 
 \usepackage[margin=1.6cm,bottom=1.7cm,footskip=0.8cm]{geometry}
@@ -83,7 +84,6 @@
 
 % ---------- 繳交前要補的資料：PDF 上會是紅字 ----------
 \newcommand{\todo}[1]{\textcolor{red}{【#1】}}
-\newcommand{\videolink}{\url{https://www.youtube.com/watch?v=Cp18SPsAV-g}}
 
 \begin{document}
 
@@ -94,8 +94,7 @@
   {\large 第 4 組}\\[6pt]
   % 學號放在不進版本控制的 members.tex；沒有這個檔案時只列姓名
   \IfFileExists{members.tex}{\input{members.tex}}{闕以諾（B13303079）\quad 顧懷允（B13701220）\quad 周緯倫（B13701230）\quad 劉威廷（B13705036）}\\[6pt]
-  {\small GitHub 專案連結：\url{https://github.com/lalyuns/light-bopomofo-platform}\\[1pt]
-  展示影片連結：\videolink}
+  {\small \href{https://github.com/lalyuns/light-bopomofo-platform}{GitHub 專案連結}、\href{https://www.youtube.com/watch?v=Cp18SPsAV-g}{展示影片連結}}
 \end{center}
 
 \section{專案簡介}
@@ -649,7 +648,11 @@ db.selection_events.createIndex({ entry_id: 1, rank: 1 }, { name: "entry_rank" }
 
 Normalization 也是自己設計過才懂。考試是判斷一張表符合第幾 normal form，自己設計時要先想清楚現實裡誰決定誰，像裝置會換人用，想通這點才知道使用者不能放在投稿表裡。接下來想做三件事：把輸入法接上已經做好的個人詞、詞庫包與詞庫更新 API；收集真實使用者的資料換掉生成資料，再用它自動建議詞頻；紀錄變多之後，用 sharding 把 MongoDB 分到多台機器。
 \cmd{顧懷允}
-\todo{請本人撰寫：學到的東西、遇到的困難、其他想說的話}
+我負責帳號、裝置、詞庫包、個人詞與詞庫更新 API，也負責慢查詢優化和書面報告。做功能時最常卡在刪除：帳號要能刪，但投稿、票和個人詞還參照著它。我們最後幾乎都用狀態欄位取代真的刪除，帳號改成已刪除並清空個人資料，裝置則保留綁定，這樣分析和同步不會缺資料。誤刪仍被參照的資料，foreign key 也會擋下來。要真的刪的東西（例如尚未發布就撤回的詞條）只有少數幾種。
+
+草稿變更的撤回與重新審核，分支比我預期的多。撤回新增的詞時，如果那個詞已經沒有任何詞條，就要回到待審；撤回停用或調詞頻則只刪掉那筆變更。這些分支每一個都要和名額檢查、\code{row_version} 一起考慮。新增一個功能，就得回頭確認有沒有破壞原本的保證。
+
+慢查詢優化教我的是先量再改。我原本猜 covering index 會有幫助，實際量完幾乎沒有變快，因為時間花在排序與去重，不在讀表；改成先篩出 100 台以上的詞再用 \code{LATERAL} 回查才快了約 18 倍。改寫後我也拿新舊結果比對，20 筆完全相同才採用。寫書面報告則讓我把整個系統從頭整理一次，有些當初覺得理所當然的設計，寫成文字才發現說不清楚。例如帳號刪除後裝置為什麼要保留綁定，得交代清楚是為了下次同步能取回個人詞的刪除標記。
 \cmd{周緯倫}
 我負責資料庫和後端，最大的收穫是學會把規則放進資料庫本身。一開始我以為在後端檢查就夠了，但輸入法、網頁和匯入程式都會寫資料，只要有一條路徑漏掉檢查，資料就會不一致。後來我們把能寫成 CHECK、UNIQUE 的規則都寫成限制，需要查其他表的寫成 trigger，詞庫相關的操作則寫成 transaction 函式。生成資料時也依時間順序呼叫同一組函式，所以每一筆生成資料在寫入當下都通過了和網頁一樣的檢查。
 

@@ -2,7 +2,7 @@
 
 資料庫管理（115-1）期末專案・第 4 組：闕以諾、顧懷允、劉威廷、周緯倫
 
-> [書面報告原始檔](docs/report/report.tex)（PDF 上傳至 NTU COOL）・展示影片：（期末補上）
+> [書面報告原始檔](docs/report/report.tex)（PDF 上傳至 NTU COOL）・[展示影片](https://www.youtube.com/watch?v=Cp18SPsAV-g)
 
 [輕注音](https://github.com/nvlznn/light-bopomofo)是一套「注音不用打完整」的輸入法：打 `ㄍㄌㄑ` 就能出現「國旅券」。前提是詞庫裡要有這個詞。新詞每天都在出現，只靠維護者一個人加詞追不上。
 
