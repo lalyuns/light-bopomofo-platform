@@ -1,4 +1,4 @@
--- PostgreSQL（主鍵與 UNIQUE 自動建立的索引之外）
+-- PostgreSQL（primary key 與 UNIQUE 自動建立的 index 之外）
 CREATE UNIQUE INDEX devices_one_web_per_user ON devices (user_id) WHERE platform = 'web';
 CREATE UNIQUE INDEX releases_one_draft ON releases (status) WHERE status = 'draft';
 CREATE INDEX lexicon_entries_bopomofo ON lexicon_entries (bopomofo text_pattern_ops);

@@ -1,4 +1,4 @@
--- 以下在同一個交易中（函式 publish_release 的內容）
+-- 以下在同一個 transaction 中（函式 publish_release 的內容）
 SELECT * FROM releases WHERE status = 'draft' FOR UPDATE;
 -- 依變更清單套用：新增的詞條上線、停用、改詞頻
 UPDATE lexicon_entries e SET status = 'active', updated_at = now()

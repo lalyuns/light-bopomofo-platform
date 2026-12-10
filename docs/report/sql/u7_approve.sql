@@ -1,10 +1,10 @@
--- 以下在同一個交易中（函式 approve_word 的內容）
+-- 以下在同一個 transaction 中（函式 approve_word 的內容）
 -- 1. 鎖住草稿版本，之後數到的名額一定是最新的
 SELECT release_id, max_new_words FROM releases WHERE status = 'draft' FOR UPDATE;
 -- 2. 數已用名額
 SELECT count(*) FROM release_changes c JOIN releases r USING (release_id)
  WHERE r.status = 'draft' AND c.action = 'add';
--- 3. 樂觀鎖：row_version 和畫面上看到的相同才更新，0 筆表示別人先審了
+-- 3. 版本號檢查：row_version 和畫面上看到的相同才更新，0 筆表示別人先審了
 UPDATE word_reviews SET status = 'approved', reviewer_id = 2, decided_at = now()
  WHERE word_id = (SELECT word_id FROM words WHERE text = '國旅券')
    AND status = 'pending' AND row_version = 1;
