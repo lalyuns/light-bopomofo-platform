@@ -8,6 +8,7 @@ import {Chapter7} from './chapters/Chapter7';
 import {Chapter8} from './chapters/Chapter8';
 import {Chapter9} from './chapters/Chapter9';
 import {Chapter10} from './chapters/Chapter10';
+import {Thumbnail} from './Thumbnail';
 import {frames} from './lib/kit';
 import {FPS} from './lib/theme';
 
@@ -21,6 +22,7 @@ const size = {width: 1920, height: 1080, fps: FPS};
 export const Root = () => (
   <>
     {CH.map((C, i) => <Composition key={i} id={`ch${String(i + 1).padStart(2, '0')}`} component={C} {...size} durationInFrames={len(i)} />)}
+    <Composition id="thumb" component={Thumbnail} {...size} durationInFrames={90} />
     <Composition id="film" component={Film} {...size} durationInFrames={CH.reduce((n, _, i) => n + len(i), 0)} />
   </>
 );
