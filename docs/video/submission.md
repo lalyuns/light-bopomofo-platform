@@ -9,3 +9,9 @@
 **YouTube 連結**：上傳後填在這裡和書面報告第一頁（設成 unlisted）
 
 **投影片 PDF**：`輕注音詞庫共享平台-投影片.pdf`（63 頁，取自影片畫面）
+
+**YouTube 說明欄**（背景音樂授權要求，上傳時貼上）：
+
+Music: "Wallpaper" by Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0 License
+http://creativecommons.org/licenses/by/4.0/
