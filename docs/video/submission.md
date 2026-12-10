@@ -6,7 +6,7 @@
 
 **系統截圖**：`docs/images/review.png`（編輯的審核台）
 
-**YouTube 連結**：上傳後填在這裡和書面報告第一頁（設成 unlisted）
+**YouTube 連結**：https://www.youtube.com/watch?v=Cp18SPsAV-g
 
 **投影片 PDF**：`輕注音詞庫共享平台-投影片.pdf`（63 頁，取自影片畫面）
 
