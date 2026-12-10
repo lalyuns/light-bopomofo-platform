@@ -35,7 +35,7 @@ const Keys = () => {
         <div style={{width: 190, textAlign: 'right'}}><RedCircle on={at('1-2', '每個字')} style={num(200)} pad={34} padY={-12}>{n3}</RedCircle></div>
       </Pop>
       <Rise on={at('1-2', 'macOS')} style={{position: 'absolute', left: 340, top: 778, font: `500 40px ${F.body}`}}>
-        組員自己寫的輸入法：macOS、Windows
+        闕以諾開發的輸入法：macOS、Windows
       </Rise>
     </>
   );
@@ -118,7 +118,7 @@ const Falling = ({w, x, y, size, on}: {w: string; x: number; y: number; size: nu
 };
 const Pile = () => {
   const a = at('1-5');
-  const one = at('1-5', '只有一個人');
+  const one = at('1-5', '一個人');
   return (
     <>
       <Title on={a + 4}>新詞一直來，加詞的只有一個人</Title>
