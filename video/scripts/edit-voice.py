@@ -1,11 +1,11 @@
 """把原始錄音剪成每章一個 wav：只留每句最後念的那一次、縮短過長的停頓、輕微降噪、統一音量。
 用法：python3 scripts/edit-voice.py   （讀 public/voice/NN.qta，寫 public/voice/chNN.wav）"""
-import json, subprocess, pathlib, wave
+import json, subprocess, pathlib, sys
 import numpy as np
 V = pathlib.Path(__file__).resolve().parent.parent / 'public/voice'
 # 每章要保留的區間（原始檔秒數）；兩段之間就是念錯、重來的地方
 KEEP = {
-    1: [(1.05, 63.95)],
+    1: [(1.05, 64.5)],
     2: [(0.55, 49.55), (52.02, 63.3)],
     3: [(1.35, 30.95), (40.3, 57.1)],
     4: [(1.5, 36.63), (44.15, 66.65), (80.2, 93.4)],
@@ -18,7 +18,9 @@ KEEP = {
 }
 MAX_GAP, TO_GAP, JOIN = 0.5, 0.45, 0.02   # 停頓超過 0.5 秒縮到 0.45 秒；接點交叉淡化 20ms
 SR = 48000
+only = [int(a) for a in sys.argv[1:]]   # 可只剪指定的章：edit-voice.py 1
 for ch, keep in KEEP.items():
+    if only and ch not in only: continue
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', V / f'{ch:02d}.qta', '-map', '0:a:0', '-ac', '1', '-ar', str(SR),
         '-af', 'highpass=f=70,afftdn=nr=10:nf=-38:tn=1', '-f', 'f32le', '-'], capture_output=True, check=True).stdout
     x = np.frombuffer(raw, np.float32).copy()
