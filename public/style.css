@@ -61,6 +61,7 @@ h2 { font: 800 20px/1.4 var(--display); margin: 0 0 10px; }
 .row.end { justify-content: flex-end; }
 .grow { flex: 1; }
 .stack > * + * { margin-top: 24px; }
+.stack > input, .stack > select, .stack > textarea { display: block; }
 .muted { color: var(--muted); }
 .num { font-family: var(--display); font-variant-numeric: tabular-nums; text-align: right; }
 .bopomofo { letter-spacing: .05em; }

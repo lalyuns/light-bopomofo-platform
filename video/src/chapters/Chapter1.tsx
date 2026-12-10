@@ -1,7 +1,8 @@
-import {AbsoluteFill, Easing, interpolate, useCurrentFrame} from 'remotion';
-import {at, endOf} from '../lib/cue';
+import {Easing, interpolate, useCurrentFrame} from 'remotion';
+import {at} from '../lib/cue';
+import {Deck, frames, type SceneDef} from '../lib/kit';
 import {C, F} from '../lib/theme';
-import {BlueLine, Caption, Count, Draw, Key, Marker, Pop, RedCircle, Rise, Scene, Sparkles, Strike, Title, useP} from '../lib/ui';
+import {BlueLine, Count, Draw, Key, Marker, Pop, RedCircle, Rise, Sparkles, Strike, Title, useP} from '../lib/ui';
 
 const num = (size: number) => ({font: `900 ${size}px/1 ${F.display}`, letterSpacing: '-0.04em', fontVariantNumeric: 'tabular-nums'});
 const label = {font: `500 40px ${F.body}`, color: C.muted};
@@ -138,7 +139,7 @@ const STEPS: [string, string, string][] = [['分享', '輸入法上傳新詞', '
 const Platform = () => {
   const a = at('1-6');
   const name = at('1-6', '輕注音詞庫');
-  const end = at('1-6', '每個人都');
+  const end = at('1-6', '所有人都');
   const x = (i: number) => 140 + i * 440;
   return (
     <>
@@ -183,15 +184,10 @@ const Route = () => {
   );
 };
 
-const last = endOf('1-7') + 60;
-const SCENES: [React.FC, number, number][] = [
+const last = frames(1);
+const SCENES: SceneDef[] = [
   [Keys, 0, at('1-3')], [Lexicon, at('1-3'), at('1-4')], [NotFound, at('1-4'), at('1-5')],
   [Pile, at('1-5'), at('1-6')], [Platform, at('1-6'), at('1-7')], [Route, at('1-7'), last],
 ];
 
-export const Chapter1 = () => (
-  <AbsoluteFill style={{background: C.bg, color: C.fg, fontFamily: F.body}}>
-    {SCENES.map(([S, from, to], i) => <Scene key={i} from={from} to={to}><S /></Scene>)}
-    <Caption chapter="1" />
-  </AbsoluteFill>
-);
+export const Chapter1 = () => <Deck ch="1" scenes={SCENES} />;
