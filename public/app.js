@@ -50,6 +50,34 @@ async function attempt(fn, success) {
   }
 }
 
+/** 頁面內的確認／輸入視窗，取代 confirm() 與 prompt()。確定時回傳欄位內容，取消回傳 null */
+function ask(title, { note, fields = [], ok = '確定', danger = false } = {}) {
+  return new Promise((resolve) => {
+    let result = null;
+    const cancel = h('button', { type: 'button', onclick: () => dialog.close() }, '取消');
+    const form = h('form', { onsubmit: (e) => { e.preventDefault(); result = Object.fromEntries(new FormData(form)); dialog.close(); } },
+      h('h2', {}, title), note && h('p', { class: 'muted' }, note),
+      fields.map(({ label, ...attrs }) => h('label', {}, label, h('input', { required: true, ...attrs }))),
+      h('div', { class: 'row end' }, cancel, h('button', { type: 'submit', class: `primary ${danger ? 'danger' : ''}` }, ok)));
+    const dialog = h('dialog', { 'aria-label': title }, form);
+    dialog.addEventListener('close', () => { dialog.remove(); resolve(result); });
+    document.body.append(dialog);
+    dialog.showModal();
+    // 不能復原的動作，預設停在「取消」
+    if (danger) cancel.focus();
+  });
+}
+
+/** 用紅筆圈起來，只用在需要注意的地方 */
+function circled(...children) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 300 100');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = '<path pathLength="1" d="M196 7C110 -4 14 14 8 52C3 90 92 99 168 95C246 91 300 72 293 42C286 10 180 2 104 8C48 13 10 30 12 56C15 88 110 97 176 92"/>';
+  return h('span', { class: 'circled' }, children, svg);
+}
+
 /** 可篩選、每次展開 100 筆的長清單。回傳 [篩選列, 清單]；items 是空的時候不顯示篩選列 */
 function filterList(items, { placeholder, matches, row, empty }) {
   const input = h('input', { class: 'grow', placeholder });
@@ -168,7 +196,7 @@ function searchView(root) {
   const modes = { initials: '首字注音', bopomofo: '完整注音', text: '詞' };
   const placeholders = { initials: '例：ㄍㄌㄑ', bopomofo: '例：ㄋㄧˇ ㄏㄠˇ', text: '例：旅' };
   let mode = 'initials';
-  const input = h('input', { class: 'grow', autofocus: true });
+  const input = h('input', { class: 'type bopomofo', 'aria-label': '要查的注音或詞', autocomplete: 'off', spellcheck: 'false' });
   const tabs = h('div', { class: 'tabs' });
   const results = h('div');
   const side = h('div', { class: 'side' });
@@ -185,11 +213,16 @@ function searchView(root) {
     const q = input.value.trim();
     if (!q) return results.replaceChildren(h('div', { class: 'empty' }, '輸入注音或詞開始查詢'));
     const { results: rows } = await api(`/lexicon?mode=${mode}&q=${encodeURIComponent(q)}`);
-    results.replaceChildren(rows.length === 0 ? h('div', { class: 'empty' }, '詞庫裡沒有符合的詞') : h('table', {},
-      h('tr', {}, h('th', {}, '詞'), h('th', {}, '讀音'), h('th', { class: 'num' }, '詞頻'), h('th', {}, '來源')),
-      rows.map((r) => h('tr', { class: 'click', onclick: () => showEntry(r.entry_id) },
-        h('td', {}, r.text), h('td', { class: 'bopomofo' }, r.bopomofo),
-        h('td', { class: 'num' }, fmt(r.frequency)), h('td', { class: 'muted' }, r.source)))));
+    side.replaceChildren();
+    results.replaceChildren(rows.length === 0 ? h('div', { class: 'none' }, '詞庫裡沒有符合的詞') : h('table', { class: 'cands' },
+      h('tr', {}, h('th', {}), h('th', {}, '詞'), h('th', {}, '讀音'), h('th', { class: 'num' }, '詞頻'), h('th', {}, '來源')),
+      rows.map((r, i) => h('tr', { class: 'click', onclick: (e) => {
+        results.querySelector('.sel')?.classList.remove('sel');
+        e.currentTarget.classList.add('sel');
+        showEntry(r.entry_id);
+      } },
+        h('td', {}, i + 1), h('td', { class: 'word' }, h('span', {}, r.text)), h('td', { class: 'bopomofo' }, r.bopomofo),
+        h('td', { class: 'num' }, fmt(r.frequency)), h('td', { class: 'muted nowrap' }, r.source)))));
   }
 
   async function showEntry(id) {
@@ -242,8 +275,8 @@ function searchView(root) {
 
   drawTabs();
   root.append(h('h1', {}, '查詢詞庫'), h('p', { class: 'sub' }, '用首字注音、完整注音或詞的一部分，查正式詞庫裡上線中的詞條。'),
-    h('div', { class: 'split' }, h('div', { class: 'stack' },
-      h('div', { class: 'panel row' }, tabs, input), h('div', { class: 'panel' }, results)), side));
+    tabs, input, h('div', { class: 'split' }, results, side));
+  input.focus({ preventScroll: true });
   search();
 }
 
@@ -302,15 +335,19 @@ function candidatesView(root) {
 // ==================== ④ 審核台 ====================
 
 async function quotaBar() {
-  const box = h('div', { class: 'panel quota' });
+  const box = h('div', { class: 'quota' });
+  let shown;
   async function refresh() {
     const { draft } = await api('/review/draft').catch(() => ({ draft: undefined }));
-    if (draft === undefined) return;
+    if (draft === undefined || JSON.stringify(draft) === shown) return;
+    shown = JSON.stringify(draft);
+    const full = draft && draft.used >= draft.max_new_words;
+    const count = draft && `${draft.used} / ${draft.max_new_words}`;
     box.replaceChildren(...(draft
       ? [h('div', {}, h('div', { class: 'muted' }, '草稿版本'), h('div', { class: 'big' }, draft.version)),
-         h('div', { class: `bar ${draft.used >= draft.max_new_words ? 'full' : ''}` },
+         h('div', { class: `bar ${full ? 'full' : ''}` },
            h('div', { style: `width:${(100 * draft.used) / draft.max_new_words}%` })),
-         h('div', { class: 'num' }, h('div', { class: 'muted' }, '新詞名額'), h('div', { class: 'big' }, `${draft.used} / ${draft.max_new_words}`))]
+         h('div', { class: 'num' }, h('div', { class: 'muted' }, '新詞名額'), h('div', { class: 'big' }, full ? circled(count) : count))]
       : [h('div', { class: 'grow' }, '目前沒有草稿版本，請到「版本」建立下一版。')]));
   }
   await refresh();
@@ -386,7 +423,7 @@ async function reviewView(root) {
         message) !== undefined) done();
     };
     const head = h('div', { class: 'row' }, h('span', { class: 'big grow' }, d.word.text),
-      h('span', { class: 'chip', title: '樂觀鎖用的版本號' }, `row_version ${d.word.row_version}`));
+      h('span', { class: 'chip', title: '送出時比對版本號，避免 lost update' }, `版本號 ${d.word.row_version}`));
     const typed = h('div', {}, h('h2', {}, '使用者怎麼打'), h('table', {}, d.typed.map((t) =>
       h('tr', {}, h('td', { class: 'bopomofo' }, t.typed), h('td', { class: 'num muted' }, `${fmt(t.devices)} 台`)))));
     const past = d.history.length > 0 && h('div', {}, h('h2', {}, '審核歷程（MongoDB）'), d.history.map((x) =>
@@ -436,10 +473,11 @@ async function reviewView(root) {
 
   drawTabs();
   idle();
-  root.append(h('h1', {}, '審核台'), h('p', { class: 'sub' }, '加入的詞放進草稿版本，發布後使用者才打得到。不收與封鎖的詞可以重新審核。'),
-    h('div', { class: 'stack' }, quota.box, h('div', { class: 'split' },
-      h('div', { class: 'panel stack' }, h('div', { class: 'row' }, stateTabs, sortTabs, find), list,
-        h('div', { class: 'row end' }, more)), side)));
+  root.append(h('div', { class: 'head' },
+    h('div', {}, h('h1', {}, '審核台'), h('p', { class: 'sub' }, '加入的詞放進草稿版本，發布後使用者才打得到。不收與封鎖的詞可以重新審核。')), quota.box),
+  h('div', { class: 'split' },
+    h('div', { class: 'panel stack' }, h('div', { class: 'row' }, stateTabs, sortTabs, find), list,
+      h('div', { class: 'row end' }, more)), side));
   await load();
   // 每 5 秒更新名額，另一位編輯加了詞這裡也看得到
   const refresh = setInterval(quota.refresh, 5000);
@@ -465,8 +503,8 @@ async function releasesView(root) {
       changes.length === 0 ? h('div', { class: 'empty' }, '沒有變更') : h('table', {},
         h('tr', {}, h('th', {}, '變更'), h('th', {}, '詞'), h('th', {}, '讀音'), h('th', { class: 'num' }, '詞頻'), h('th', {}, '經手'), isDraft && h('th', {})),
         changes.map((c) => h('tr', {},
-          h('td', {}, h('span', { class: `chip ${c.action === 'add' ? 'ok' : 'warn'}` }, ACTION[c.action])),
-          h('td', {}, c.text), h('td', { class: 'bopomofo muted' }, c.bopomofo),
+          h('td', {}, h('span', { class: `chip ${c.action === 'add' ? 'ok' : c.action === 'remove' ? 'warn' : 'draft'}` }, ACTION[c.action])),
+          h('td', { class: 'nowrap' }, h('strong', {}, c.text)), h('td', { class: 'bopomofo muted' }, c.bopomofo),
           h('td', { class: 'num' }, c.action === 'add' ? fmt(c.new_frequency) : c.action === 'remove' ? fmt(c.old_frequency) : `${fmt(c.old_frequency)} → ${fmt(c.new_frequency)}`),
           h('td', { class: 'muted' }, c.editor ?? ''),
           isDraft && h('td', {}, h('button', { class: 'small', onclick: () => withdraw(c) }, '撤回')))))));
@@ -478,19 +516,21 @@ async function releasesView(root) {
     if (res) { toast(`已撤回「${c.text}」的${ACTION[res.action]}${res.reopened ? '，回到待審' : ''}`); route(); }
   }
   async function publish() {
-    if (!confirm(`確定發布 ${draft.version}？發布後就不能再修改。`)) return;
+    if (!await ask(`發布 ${draft.version}？`, { note: '發布後就不能再修改。', ok: `發布 ${draft.version}` })) return;
     const res = await attempt(() => api('/releases/publish', { method: 'POST' }));
     if (res) { toast(`已發布 ${res.version}：新增 ${res.added}、停用 ${res.removed}、調詞頻 ${res.reweighted}`); route(); }
   }
   async function removeDraft(version) {
-    if (!confirm(`確定刪除空的草稿版本 ${version}？`)) return;
+    if (!await ask(`刪除草稿版本 ${version}？`, { ok: '刪除', danger: true })) return;
     if (await attempt(() => api(`/releases/${version}`, { method: 'DELETE' }), `已刪除 ${version}`)) route();
   }
   async function create() {
-    const version = prompt('新版本號', nextVersion);
-    if (!version) return;
-    const quota = prompt('新詞名額', '200');
-    if (quota === null) return;
+    const form = await ask('建立下一版', { ok: '建立', fields: [
+      { label: '新版本號', name: 'version', value: nextVersion },
+      { label: '新詞名額', name: 'quota', type: 'number', min: 1, value: 200 },
+    ] });
+    if (!form) return;
+    const { version, quota } = form;
     if (await attempt(() => api('/releases', { method: 'POST', body: { version, max_new_words: quota } }), `已建立 ${version}`)) route();
   }
 
@@ -500,7 +540,7 @@ async function releasesView(root) {
         !draft && h('button', { class: 'small primary', onclick: create }, '建立下一版')),
       h('table', {}, releases.map((r) => h('tr', { class: 'click', onclick: () => show(r.version) },
         h('td', {}, h('strong', {}, r.version)),
-        h('td', {}, r.status === 'draft' ? h('span', { class: 'chip warn' }, '草稿') : h('span', { class: 'muted' }, date(r.published_at))),
+        h('td', {}, r.status === 'draft' ? h('span', { class: 'chip draft' }, '草稿') : h('span', { class: 'muted' }, date(r.published_at))),
         h('td', { class: 'num muted' }, `+${r.added} −${r.removed}`)))))));
   show((draft ?? latest).version);
 }
@@ -604,7 +644,7 @@ function meView(root) {
       h('p', { class: 'muted', style: 'margin:0' },
         '刪除後無法復原：email 與顯示名稱會被清空，你的裝置下次同步時會移除個人詞與詞庫包，之後可以綁定到別的帳號。過去的投票與回報紀錄會保留（不顯示你的名字），但票不再計入排序。'),
       h('div', { class: 'row' }, password, h('button', { class: 'danger', onclick: async () => {
-        if (!confirm('確定要刪除帳號？這個動作無法復原。')) return;
+        if (!await ask('刪除帳號？', { note: '這個動作無法復原。', ok: '刪除我的帳號', danger: true })) return;
         if (await attempt(() => api('/me/delete', { method: 'POST', body: { password: password.value } }), '帳號已刪除')) {
           user = null;
           location.hash = '#/search';
@@ -694,21 +734,22 @@ function analyticsView(root) {
     const body = h('div', { class: 'muted' }, '計算中…');
     const started = performance.now();
     api(`/analytics/${path}`).then((data) => {
+      body.className = '';
       body.replaceChildren(draw(data));
       time.textContent = `${Math.round(performance.now() - started)} ms`;
     }, (e) => { body.replaceChildren(h('div', { class: 'error' }, e.message)); });
     const time = h('span', { class: 'muted', style: 'font-size:12px' });
     return h('section', { class: 'panel stack' },
       h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'margin:0' }, title),
-        sources.map((s) => h('span', { class: `chip ${s === 'MongoDB' ? 'warn' : 'ok'}` }, s)), time),
+        sources.map((s) => h('span', { class: 'chip' }, s)), time),
       h('p', { class: 'muted', style: 'margin:0' }, why), body);
   }
 
-  const overview = h('div', { class: 'row' });
+  const overview = h('div', { class: 'stats' });
   api('/analytics/overview').then((o) => overview.replaceChildren(...[
     ['待審新詞', o.pending], ['待處理回報', o.open_reports], ['近 7 天活躍裝置', o.active_devices],
     ['上線詞條', o.active_entries], ['使用者', o.users],
-  ].map(([k, v]) => h('div', { class: 'panel grow' }, h('div', { class: 'muted' }, k), h('div', { class: 'big' }, fmt(v))))));
+  ].map(([k, v]) => h('div', {}, h('div', { class: 'muted' }, k), h('div', { class: 'big' }, fmt(v))))));
 
   root.append(h('h1', {}, '分析'), h('p', { class: 'sub' }, '幫編輯決定下一步：先審哪些詞、該調哪些詞頻、審核的眼光準不準。'),
     h('div', { class: 'stack' }, overview,
@@ -720,7 +761,7 @@ function analyticsView(root) {
             h('td', { class: 'num' }, fmt(r.uses)), h('td', { class: 'num' }, `${r.waiting_days} 天`))))),
 
       section('2. 使用次數與票數落差大的詞', '把使用次數與淨票各自換成百分位再相減。左邊：很多人用卻沒人投票；右邊：票很多卻少人用，可能被灌票。',
-        ['PostgreSQL'], 'gap', ({ used, voted }) => h('div', { class: 'split', style: 'grid-template-columns:1fr 1fr' },
+        ['PostgreSQL'], 'gap', ({ used, voted }) => h('div', { class: 'split even' },
           ...[['常用但票少', used], ['票多但少用', voted]].map(([name, list]) => h('div', {}, h('h2', {}, name), h('table', {},
             h('tr', {}, h('th', {}, '詞'), h('th', { class: 'num' }, '使用次數'), h('th', { class: 'num' }, '淨票')),
             list.map((r) => h('tr', {}, h('td', {}, r.text), h('td', { class: 'num' }, fmt(r.uses)), h('td', { class: 'num' }, fmt(r.net_votes))))))))),
@@ -781,14 +822,14 @@ function adminView(root) {
   async function packs(selected = null) {
     const { packs: rows } = await api('/admin/packs');
     const side = h('div', { class: 'side' }, h('div', { class: 'panel empty' }, '選一個詞庫包來編輯內容'));
-    const name = h('input', { placeholder: '名稱，例：台灣地名', maxlength: 30, style: 'width:160px' });
+    const name = h('input', { placeholder: '名稱，例：台灣地名', maxlength: 30, style: 'width:210px' });
     const desc = h('input', { class: 'grow', placeholder: '說明（選填）', maxlength: 200 });
     const setStatus = async (p, status) => {
       if (await attempt(() => api(`/admin/packs/${p.pack_id}/status`, { method: 'POST', body: { status } }),
         status === 'published' ? `已上架「${p.name}」` : `已下架「${p.name}」`)) packs(p.pack_id);
     };
     const remove = async (p) => {
-      if (!confirm(`刪除草稿詞庫包「${p.name}」？`)) return;
+      if (!await ask(`刪除詞庫包「${p.name}」？`, { ok: '刪除', danger: true })) return;
       if (await attempt(() => api(`/admin/packs/${p.pack_id}`, { method: 'DELETE' }), '已刪除')) packs();
     };
     body.replaceChildren(h('div', { class: 'split' }, h('div', { class: 'panel stack' },
@@ -801,7 +842,7 @@ function adminView(root) {
         h('tr', {}, h('th', {}, '詞庫包'), h('th', {}, '狀態'), h('th', { class: 'num' }, '詞條'), h('th', { class: 'num' }, '訂閱'), h('th', {})),
         rows.map((p) => h('tr', { class: `click ${selected === p.pack_id ? 'sel' : ''}`, onclick: () => { selected = p.pack_id; packs(p.pack_id); } },
           h('td', {}, h('strong', {}, p.name), h('div', { class: 'muted' }, p.description ?? '')),
-          h('td', {}, h('span', { class: `chip ${p.status === 'published' ? 'ok' : p.status === 'draft' ? 'warn' : ''}` }, PACK[p.status])),
+          h('td', {}, h('span', { class: `chip ${p.status === 'published' ? 'ok' : p.status === 'draft' ? 'draft' : ''}` }, PACK[p.status])),
           h('td', { class: 'num' }, fmt(p.entries)), h('td', { class: 'num' }, fmt(p.subscribers)),
           h('td', { class: 'num nowrap', onclick: (e) => e.stopPropagation() },
             p.status !== 'published' && h('button', { class: 'small primary', onclick: () => setStatus(p, 'published') }, '上架'),
