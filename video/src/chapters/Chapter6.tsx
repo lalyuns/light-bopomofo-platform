@@ -104,7 +104,7 @@ const Sixteen = () => {
     <>
       <Title on={a + 4}>轉成 <Marker on={at('6-4', '16 張')}>16 張 table</Marker></Title>
       {TB.map((t, i) => (
-        <Pop key={t} on={a + 10 + i * 4} style={{position: 'absolute', left: 140 + (i % 4) * 415, top: 300 + Math.floor(i / 4) * 152, width: 390, height: 126, border: `4px solid ${C.fg}`, borderRadius: RADIUS, boxSizing: 'border-box'}}>
+        <Pop key={t} on={a + 8 + Math.round(i * 2.2)} style={{position: 'absolute', left: 140 + (i % 4) * 415, top: 300 + Math.floor(i / 4) * 152, width: 390, height: 126, border: `4px solid ${C.fg}`, borderRadius: RADIUS, boxSizing: 'border-box'}}>
           <div style={{borderBottom: `4px solid ${C.fg}`, height: 30}} />
           <div style={{...body(40, 700), textAlign: 'center', paddingTop: 12}}>{t}</div>
         </Pop>

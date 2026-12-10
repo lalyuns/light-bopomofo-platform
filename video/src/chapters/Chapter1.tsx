@@ -119,7 +119,7 @@ const Falling = ({w, x, y, size, on}: {w: string; x: number; y: number; size: nu
 };
 const Pile = () => {
   const a = at('1-5');
-  const one = at('1-5', '一個人');
+  const one = at('1-5', '只有我');
   return (
     <>
       <Title on={a + 4}>新詞一直來，加詞的只有一個人</Title>

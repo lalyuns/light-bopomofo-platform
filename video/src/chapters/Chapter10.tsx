@@ -1,6 +1,6 @@
 import {useCurrentFrame} from 'remotion';
 import {at} from '../lib/cue';
-import {Abs, Arrow, body, Check, Deck, disp, Fade, frames, Full, Node, num, Person, type SceneDef} from '../lib/kit';
+import {Abs, Arrow, body, Check, Cross, Deck, disp, Fade, frames, Full, Node, num, Person, type SceneDef} from '../lib/kit';
 import {C} from '../lib/theme';
 import {BlueLine, Draw, Key, Marker, Pop, Rise, Sparkles, Strike, Title} from '../lib/ui';
 
@@ -64,11 +64,19 @@ const Err = () => {
 // ---------- 10-4 ----------
 const Norm = () => {
   const f = useCurrentFrame();
-  const who = at('10-4', '要先想清楚'), dev = at('10-4', '像裝置'), end = at('10-4', '才知道');
+  const exam = at('10-4', '考試'), who = at('10-4', '要先想清楚'), dev = at('10-4', '像裝置'), end = at('10-4', '才知道');
   const sw = dev + 34;
   return (
     <>
       <Title on={at('10-4') + 4}>normalization，要先懂現實</Title>
+      {f < dev - 2 && <>
+        <Abs x={140} y={420}><Rise on={exam} style={disp(64)}>R ( A, B, C )</Rise></Abs>
+        {['A → B', 'B → C'].map((w, i) => <Abs key={w} x={140 + i * 330} y={540}><Rise on={exam + 10 + i * 8} style={{...disp(56), color: C.blue}}>{w}</Rise></Abs>)}
+        <Abs x={140} y={670}><Rise on={exam + 34} style={body(46, 700)}>這張表符合到第幾 normal form？</Rise></Abs>
+        {['1NF', '2NF', '3NF', '4NF'].map((w, i) => <Abs key={w} x={1080} y={320 + i * 130}><Pop on={exam + 30 + i * 6} style={disp(70)}>{w}</Pop></Abs>)}
+        <Full><Draw on={exam + 60} dur={16} width={5} color={C.line} d="M960 310 V840" />
+          <Check x={1330} y={372} on={exam + 66} s={30} /><Check x={1330} y={502} on={exam + 78} s={30} /><Cross x={1330} y={628} s={30} on={exam + 90} width={8} /></Full>
+      </>}
       <Abs x={140} y={292}><Rise on={who} style={body(46, 700)}>現實裡，<Marker on={who + 22}>誰決定誰</Marker>？</Rise></Abs>
       <Node x={180} y={500} w={420} h={180} on={dev} style={disp(64)}>裝置 7</Node>
       <Full>
@@ -85,6 +93,7 @@ const Norm = () => {
 };
 // ---------- 10-5 ----------
 const Next = () => {
+  const f = useCurrentFrame();
   const P: [string, string, number, number, number][] = [['接上輸入法', '個人詞、詞庫包、詞庫更新', at('10-5', '第一步'), 140, 640], ['真實資料', '換掉生成的，自動建議詞頻', at('10-5', '第二步'), 700, 500], ['sharding', '分到很多台機器', at('10-5', 'MongoDB'), 1280, 360]];
   const ok = at('10-5', '都做好了');
   return (
@@ -94,7 +103,7 @@ const Next = () => {
         <Draw on={P[0][2]} dur={26} width={7} dash color={C.blue} d="M60 720 C 80 690, 100 660, 140 640" />
         <Draw on={P[1][2] - 10} dur={30} width={7} color={C.blue} d="M200 620 C 340 560, 520 600, 690 500" />
         <Draw on={P[2][2] - 10} dur={30} width={7} color={C.blue} d="M750 480 C 900 420, 1080 450, 1270 366" />
-        {P.map(([n, , t, x, y]) => <g key={n} transform={`translate(${x + 30} ${y - 10})`}><Draw on={t} dur={12} width={6} d="M0 0 V-84 L64 -60 L0 -36" /><circle r={13} fill={C.yellow} stroke={C.fg} strokeWidth={5} opacity={1} style={{scale: '1'}} /></g>)}
+        {P.map(([n, , t, x, y]) => <g key={n} transform={`translate(${x + 30} ${y - 10})`}><Draw on={t} dur={12} width={6} d="M0 0 V-84 L64 -60 L0 -36" /><circle r={13} fill={C.yellow} stroke={C.fg} strokeWidth={5} opacity={f >= t ? 1 : 0} /></g>)}
         <Check x={560} y={712} on={ok} s={30} width={8} />
       </Full>
       {P.map(([n, s, t, x, y], i) => <Abs key={n} x={x} y={y + 40}><Rise on={t + 4} style={disp(64)}>{n}</Rise><Rise on={t + 14} style={body(36, 500, C.muted)}>{s}</Rise>{i === 0 && <Rise on={ok} style={body(36, 700)}>back end 都做好了</Rise>}</Abs>)}

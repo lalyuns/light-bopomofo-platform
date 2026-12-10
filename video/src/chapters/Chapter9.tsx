@@ -13,7 +13,11 @@ const Tx = () => {
   const back = useP(rb, 16);
   return (
     <>
-      <Title on={at('9-1', '編輯按下') - 30} size={84}>加入一個新詞，三步是一個 transaction</Title>
+      {f < at('9-1', '編輯按下') - 2 && <>
+        {['transaction management', 'concurrency control'].map((w, i) => <Abs key={w} x={140} y={330 + i * 200}><Rise on={at('9-1', i ? 'concurrency' : 'transaction')} style={disp(120)}><Marker on={at('9-1', i ? 'concurrency' : 'transaction') + 22}>{w}</Marker></Rise></Abs>)}
+      </>}
+      <Title on={at('9-1', '編輯按下') - 2} size={84}>加入一個新詞，三步是一個 transaction</Title>
+      {f < S[2][1] + 10 && [0, 1, 2].map((i) => <Fade key={i} on={at('9-1', '背後') + i * 6}><Node x={230 + i * 510} y={450} w={420} h={180} on={at('9-1', '背後') + i * 6} dash style={{...num(70), color: C.line, borderColor: C.line}}>{i + 1}</Node></Fade>)}
       {S.map(([w, t], i) => (
         <div key={w} style={{position: 'absolute', inset: 0, opacity: 1 - back * 0.65, translate: `${-back * 60}px 0`}}>
           <Node x={230 + i * 510} y={450} w={420} h={180} on={t} hot={f < rb ? commit + i * 6 : undefined} style={f >= rb ? {borderStyle: 'dashed'} : undefined}><div style={{...num(50), color: C.muted, marginBottom: 12}}>{i + 1}</div><div style={disp(48)}>{w}</div></Node>
@@ -39,7 +43,14 @@ const Ticket = () => {
   const pull = interpolate(f, [both + 10, both + 60], [0, 4 * Math.PI], clamp);
   return (
     <>
-      <Title on={at('9-2') + 4}>{f < q ? '最後一張票，兩個人買' : '最後一個名額，也一樣'}</Title>
+      <Title on={at('9-2') + 4}>{f < one ? '兩個 transaction 同時跑' : f < q ? '最後一張票，兩個人買' : '最後一個名額，也一樣'}</Title>
+      {f < one && <>
+        {['A', 'B'].map((w, i) => <div key={w}>
+          <Abs x={140} y={404 + i * 190}><Rise on={at('9-2') + 8 + i * 8} style={disp(56)}>transaction {w}</Rise></Abs>
+          <Full><Draw on={at('9-2') + 14 + i * 8} dur={50} color={i ? C.blue : C.fg} width={14} d={`M620 ${444 + i * 190} C 900 ${434 + i * 190}, 1300 ${456 + i * 190}, 1700 ${444 + i * 190}`} arrow={`M1660 ${414 + i * 190} L1706 ${444 + i * 190} L1662 ${476 + i * 190}`} /></Full>
+        </div>)}
+        <Full><Cross x={1160} y={540} s={56} on={at('9-2', '還是會出事')} /></Full>
+      </>}
       {f < q + 8 && <div style={{opacity: 1 - out}}>
         <Pop on={one} style={{position: 'absolute', left: 710 + Math.sin(pull) * 26, top: 430}}>
           <div style={{width: 500, height: 230, background: C.yellow, border: `5px solid ${C.fg}`, borderRadius: RADIUS, boxSizing: 'border-box', display: 'flex', alignItems: 'center'}}>

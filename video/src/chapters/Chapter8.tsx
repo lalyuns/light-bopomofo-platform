@@ -13,6 +13,10 @@ const Seq = () => {
   const N = 24 * 10;
   return (
     <>
+      {f < at('8-1', '先回答') - 40 && <>
+        <Abs x={140} y={300}><Rise on={6} style={disp(130)}>資料一多，</Rise><Rise on={14} style={disp(130)}>就要面對<Marker on={at('8-1', '速度')}>速度</Marker></Rise></Abs>
+        <Full>{Array.from({length: 60}, (_, i) => <rect key={i} x={1180 + (i % 6) * 98} y={860 - Math.floor(i / 6) * 58} width={84} height={44} rx={6} fill={i % 7 === 3 ? C.yellow : C.line} opacity={f > 8 + i * 1.6 ? 1 : 0} />)}</Full>
+      </>}
       <Title on={at('8-1', '先回答') - 40}>首字注音沒存，查起來會慢嗎？</Title>
       <Abs x={140} y={290}><Rise on={at('8-1', '就是首字')} style={body(44, 700)}>找 <Marker on={at('8-1', '就是首字') + 24}>ㄍㄌㄑ</Marker> 開頭的詞條</Rise></Abs>
       <Abs x={1330} y={290}><Rise on={ss + 10} style={{...disp(50), color: C.red}}>sequential scan</Rise></Abs>
@@ -124,17 +128,17 @@ const Three = () => {
 };
 // ---------- 8-6 ----------
 const Q1 = () => {
-  const a = at('8-6', '我們加了'), x = at('8-6', '645'), y = at('8-6', '變成 623'), why = at('8-6', '因為時間');
+  const a = at('8-6', '我們加了'), y = at('8-6', '變成 623'), why = at('8-6', '因為時間');
   return (
     <>
       <Title on={at('8-6') + 4}>加 index，不一定有用</Title>
-      <Abs x={140} y={320}><Rise on={a} style={body(46, 700)}>原本</Rise></Abs>
-      <Bar x={140} y={390} w={1200} h={84} on={x - 8} />
-      <Abs x={1380} y={382}><Fade on={x - 8} dur={4} style={num(100)}><Count on={x - 8} to={645} /></Fade></Abs>
+      <Abs x={140} y={320}><Rise on={at('8-6') + 24} style={body(46, 700)}>分析：很多人在用、還沒審的詞</Rise></Abs>
+      <Bar x={140} y={390} w={1200} h={84} on={at('8-6') + 34} dur={40} />
+      <Abs x={1380} y={382}><Fade on={at('8-6') + 34} dur={4} style={{...num(100), whiteSpace: 'nowrap'}}><Count on={at('8-6') + 34} to={645} /> <span style={disp(48)}>毫秒</span></Fade></Abs>
       <Abs x={140} y={540}><Rise on={a + 8} style={body(46, 700)}>加 covering index</Rise></Abs>
       <Bar x={140} y={610} w={1159} h={84} on={y - 8} color={C.blue} />
       <Abs x={1380} y={602}><Fade on={y - 8} dur={4} style={num(100)}><Count on={y - 8} to={623} /> <span style={disp(48)}>毫秒</span></Fade></Abs>
-      <Abs x={1660} y={360}><Pop on={y + 20} style={{...disp(200), color: C.red}}>？</Pop></Abs>
+      <Abs x={1700} y={440}><Pop on={y + 20} style={{...disp(160), color: C.red}}>？</Pop></Abs>
       <Abs x={140} y={790}><Rise on={why} style={disp(56)}>時間花在<Marker on={why + 22}>排序</Marker>和<Marker on={why + 30}>去重複</Marker></Rise></Abs>
     </>
   );
